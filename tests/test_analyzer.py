@@ -16,9 +16,10 @@ def test_planted_flags_stored_with_review_verdict(conn, policy_text, fake_llm):
     assert out.dropped == []
     analysis = conn.execute("SELECT * FROM analyses WHERE id = ?", (out.analysis_id,)).fetchone()
     assert analysis["verdict"] == "review"
+    assert analysis["score"] == 7  # RF01 high 3 + RF05 high 3 + RF09 medium 1
     assert analysis["model"] == "test-model"
     assert analysis["served_model"] == "private/test-model-served"
-    assert analysis["rubric_version"] == analyzer.load_rubric()["version"] == "2"
+    assert analysis["rubric_version"] == analyzer.load_rubric()["version"] == "3"
 
     flags = {f["flag_id"]: f for f in db.get_flags(conn, out.analysis_id)}
     assert set(flags) == {"RF01", "RF05", "RF09"}
@@ -75,11 +76,17 @@ def test_verdict_rules():
     def f(fid, sev):
         return {"flag_id": fid, "severity": sev}
 
-    assert analyzer.compute_verdict([]) == "ok"
-    assert analyzer.compute_verdict([f("RF15", "low"), f("RF09", "medium")]) == "ok"
-    assert analyzer.compute_verdict([f("RF09", "medium"), f("RF09", "medium")]) == "ok"
-    assert analyzer.compute_verdict([f("RF09", "medium"), f("RF13", "medium")]) == "caution"
-    assert analyzer.compute_verdict([f("RF09", "medium"), f("RF05", "high")]) == "review"
+    def check(flags, score, verdict):
+        assert analyzer.compute_score(flags) == score
+        assert analyzer.compute_verdict(flags) == verdict
+
+    check([], 0, "ok")
+    check([f("RF15", "low"), f("RF09", "medium"), f("RF13", "medium")], 2.5, "ok")
+    check([f("RF05", "high")], 3, "caution")  # threshold is inclusive
+    check([f("RF05", "high"), f("RF05", "high")], 3, "caution")  # same id quoted twice counts once
+    check([f("RF05", "high"), f("RF09", "medium"), f("RF13", "medium"), f("RF15", "low")], 5.5, "caution")
+    check([f("RF05", "high"), f("RF02", "high")], 6, "review")
+    check([f(fid, "medium") for fid in ("RF08", "RF09", "RF10", "RF11", "RF12", "RF13")], 6, "review")
 
 
 def test_rf10_absence_flag_kept_without_quote(conn, policy_text, fake_llm):
@@ -104,7 +111,7 @@ def test_long_document_chunked_and_deduped(monkeypatch, policy_text, fake_llm):
 
     assert len(fake_llm["calls"]) == len(analyzer.split_chunks(policy_text)) > 1
     assert [f["flag_id"] for f in out.flags] == ["RF05"]
-    assert out.verdict == "review"
+    assert out.verdict == "caution" and out.score == 3
 
 
 def test_split_chunks_cover_text_with_overlap(monkeypatch, policy_text):
@@ -130,8 +137,14 @@ def test_migration_adds_served_model(tmp_path):
     old.close()
 
     conn = db.connect(path)
-    row = conn.execute("SELECT model, served_model FROM analyses").fetchone()
-    assert tuple(row) == ("private/served-name", "private/served-name")
+    row = conn.execute("SELECT model, served_model, score FROM analyses").fetchone()
+    assert tuple(row) == ("private/served-name", "private/served-name", None)  # old verdicts get no score
     assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
     conn.close()
     db.connect(path).close()  # re-connecting is a no-op
+
+
+def test_rubric_scoring_covers_every_severity():
+    rubric = analyzer.load_rubric()
+    assert {f["severity"] for f in rubric["flags"]} <= set(rubric["scoring"]["weights"])
+    assert rubric["scoring"]["thresholds"] == {"caution": 3, "review": 6}

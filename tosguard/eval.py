@@ -14,6 +14,12 @@ from tosguard import analyzer, db, llm
 
 ROOT = Path(__file__).resolve().parent.parent
 EVAL_DIR = ROOT / "eval"
+# kimi-k3.1-pro dropped: 0/5 runs on 2026-12-03 (NIM 503/429/timeouts)
+CANDIDATES = [
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "stepfun-ai/step-5-preview",
+]
 
 
 @dataclass
@@ -225,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     llm.load_env_file()
     ap = argparse.ArgumentParser(prog="tosguard.eval", description="Evaluate models on frozen policy texts.")
-    ap.add_argument("--models", help="comma-separated model ids")
+    ap.add_argument("--models", default=",".join(CANDIDATES), help="comma-separated model ids (default: CANDIDATES)")
     ap.add_argument("--labels", type=Path, default=EVAL_DIR / "labels.yaml")
     ap.add_argument("--db", type=Path, default=EVAL_DIR / "eval.db")
     ap.add_argument("--out-dir", type=Path, default=EVAL_DIR)
@@ -237,8 +243,6 @@ def main(argv: list[str] | None = None) -> int:
     policies = load_labels(args.labels)
     if args.hash:
         return cmd_hash(args.labels, policies)
-    if not args.models:
-        ap.error("--models is required")
 
     # never fetch live: every input must be a hashed, unchanged text file
     texts, problems = check_texts(policies)

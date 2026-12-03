@@ -49,7 +49,8 @@ def _print_latest(conn, platform) -> None:
         served = f" (served as {a['served_model']})" if a["served_model"] and a["served_model"] != a["model"] else ""
         print(f"  fetched {a['fetched_at']}  sha {a['sha256'][:12]}  analyzed {a['created_at']}"
               f"  rubric v{a['rubric_version']}  model {a['model']}{served}")
-        print(f"  VERDICT: {a['verdict'].upper()}")
+        score = f"  (score {a['score']:g})" if a["score"] is not None else ""
+        print(f"  VERDICT: {a['verdict'].upper()}{score}")
         if a["summary"]:
             print(_wrap(a["summary"], "  "))
         for f in db.get_flags(conn, a["id"]):

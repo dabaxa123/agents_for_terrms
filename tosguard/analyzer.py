@@ -35,6 +35,7 @@ class AnalysisResult(BaseModel):
 @dataclass
 class AnalysisOutput:
     verdict: str
+    score: float
     summary: str
     model: str  # requested (LLM_MODEL)
     served_model: str | None
@@ -144,13 +145,20 @@ def split_chunks(text: str) -> list[str]:
         start = end - OVERLAP
 
 
-def compute_verdict(flags: list[dict]) -> str:
-    if any(f["severity"] == "high" for f in flags):
-        return "review"
-    # distinct medium flag ids, so repeated quotes of one issue count once
-    if len({f["flag_id"] for f in flags if f["severity"] == "medium"}) >= 2:
-        return "caution"
-    return "ok"
+def compute_score(flags: list[dict], rubric: dict | None = None) -> float:
+    weights = (rubric or load_rubric())["scoring"]["weights"]
+    # distinct flag ids, so repeated quotes of one issue count once
+    severity = {f["flag_id"]: f["severity"] for f in flags}
+    return float(sum(weights[s] for s in severity.values()))
+
+
+def verdict_for(score: float, rubric: dict | None = None) -> str:
+    t = (rubric or load_rubric())["scoring"]["thresholds"]
+    return "review" if score >= t["review"] else "caution" if score >= t["caution"] else "ok"
+
+
+def compute_verdict(flags: list[dict], rubric: dict | None = None) -> str:
+    return verdict_for(compute_score(flags, rubric), rubric)
 
 
 def analyze_text(text: str, doc_type: str, rubric: dict | None = None) -> AnalysisOutput:
@@ -199,8 +207,10 @@ def analyze_text(text: str, doc_type: str, rubric: dict | None = None) -> Analys
             "end_offset": span[1] if span else None,
         })
 
+    score = compute_score(kept, rubric)
     return AnalysisOutput(
-        verdict=compute_verdict(kept),
+        verdict=verdict_for(score, rubric),
+        score=score,
         summary="\n\n".join(s for s in summaries if s),
         model=llm.model_name(),
         served_model=llm.last_model,
@@ -228,5 +238,5 @@ def process(conn: sqlite3.Connection, platform: str, doc_type: str, url: str, te
     duration = round(time.perf_counter() - started, 1)
     analysis_id = db.save_analysis(conn, document_id, str(rubric["version"]), out.model,
                                    out.verdict, out.summary, out.flags, out.served_model,
-                                   len(out.dropped), duration)
+                                   len(out.dropped), duration, out.score)
     return Outcome(platform_id, document_id, analysis_id, out.verdict, new_doc, False, out.dropped)

@@ -19,6 +19,10 @@ MIGRATIONS = [
     ALTER TABLE analyses ADD COLUMN dropped_count INTEGER;
     ALTER TABLE analyses ADD COLUMN duration_s REAL;
     """,
+    # 3: rubric v3 verdict score; NULL for older rows (their verdict used the v1/v2 rule)
+    """
+    ALTER TABLE analyses ADD COLUMN score REAL;
+    """,
 ]
 
 
@@ -102,12 +106,14 @@ def find_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: st
 
 def save_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: str, model: str,
                   verdict: str, summary: str, flags: list[dict], served_model: str | None = None,
-                  dropped_count: int | None = None, duration_s: float | None = None) -> int:
+                  dropped_count: int | None = None, duration_s: float | None = None,
+                  score: float | None = None) -> int:
     with conn:
         cur = conn.execute(
             "INSERT INTO analyses (document_id, rubric_version, model, served_model, verdict, summary, created_at,"
-            " dropped_count, duration_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (document_id, rubric_version, model, served_model, verdict, summary, now(), dropped_count, duration_s),
+            " dropped_count, duration_s, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (document_id, rubric_version, model, served_model, verdict, summary, now(), dropped_count, duration_s,
+             score),
         )
         analysis_id = cur.lastrowid
         conn.executemany(

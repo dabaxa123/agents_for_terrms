@@ -1,4 +1,11 @@
-version: "2"
+version: "3"
+
+# Verdict = score over distinct flag ids (a flag quoted twice counts once).
+# ok: score < caution; caution: caution <= score < review; review: score >= review
+scoring:
+  weights: {high: 3, medium: 1, low: 0.5}
+  thresholds: {caution: 3, review: 6}
+
 flags:
   - id: RF01
     title: Sells or shares data for value with third parties
@@ -12,7 +19,8 @@ flags:
     severity: high
     description: >-
       Personal data or identifiers are shared with advertisers, ad networks or marketing partners
-      so they can show targeted, personalized or interest-based ads.
+      so they can show targeted, personalized or interest-based ads. Do not flag aggregated or
+      anonymized data that cannot identify the user.
 
   - id: RF03
     title: Cross-site/cross-device tracking or data broker enrichment
@@ -47,11 +55,12 @@ flags:
     title: The company itself collects sensitive data
     severity: high
     description: >-
-      The company itself collects (receives or stores on its servers) biometric data (face, voice,
-      fingerprints), precise geolocation, health or medical data, or other sensitive categories
-      (sexual orientation, religion, ethnicity, government IDs, financial account data, children's
-      data). Do not flag data that is processed only on the user's device, or only passed to a
-      third-party website the user chooses, without the company receiving it.
+      The company itself collects (receives or stores on its servers) sensitive data. Sensitive data
+      means exactly: biometric data, precise geolocation, health data, government ID numbers,
+      financial account numbers, children's data, sexual orientation, religious beliefs, political
+      opinions. Other personal data (name, email, date of birth, approximate location) is not
+      sensitive here. Do not flag data that is processed only on the user's device, or only passed
+      to a third-party website the user chooses, without the company receiving it.
 
   - id: RF08
     title: Trains AI on user data without opt-out

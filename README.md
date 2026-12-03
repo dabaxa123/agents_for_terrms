@@ -2,7 +2,8 @@
 
 Fetches a Terms of Service / privacy policy, stores a snapshot in SQLite, asks an LLM to flag
 red flags from `tosguard/rubric.yaml`, verifies every quote against the text, and computes a verdict
-(`review` if any high flag, `caution` if 2+ distinct medium flags, else `ok`).
+from a score over distinct flag ids (high 3, medium 1, low 0.5): `ok` below 3, `caution` 3 to 5.5,
+`review` 6 or more. Weights and thresholds live in `rubric.yaml`.
 
 ## Setup
 
@@ -35,7 +36,8 @@ if any file is missing, empty or differs from its recorded hash.
 
 ```powershell
 python -m tosguard.eval --hash   # after pasting/replacing a text: fill empty text_sha256 values
-python -m tosguard.eval --models nvidia/nemotron-3.5-super-vl-120b-a12b,nvidia/nemotron-3-ultra-550b-a55b,stepfun-ai/step-5-preview,moonshotai/kimi-k3.1-pro
+python -m tosguard.eval           # default candidates (CANDIDATES in tosguard/eval.py)
+python -m tosguard.eval --models m1,m2
 ```
 
 Cached analyses (same text, rubric and model) are reused; `--force` re-runs the LLM.

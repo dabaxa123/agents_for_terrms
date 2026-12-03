@@ -69,7 +69,7 @@ def _retry_after(err: Exception) -> float | None:
 
 def _params(messages: list[dict], fmt: dict | None) -> dict:
     kwargs = {"model": model_name(), "messages": messages, "temperature": 0,
-              "max_tokens": int(os.getenv("LLM_MAX_TOKENS", "8192"))}
+              "max_tokens": int(os.getenv("LLM_MAX_TOKENS", "16384"))}
     if fmt:
         kwargs["response_format"] = fmt
     return kwargs
