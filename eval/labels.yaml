@@ -10,7 +10,7 @@ policies:
     url: https://www.mozilla.org/en-US/privacy/firefox/
     text_file: texts/mozilla-firefox.txt
     text_sha256: c75915689db1ecec75427200b533b76d3cf1fab75cb3fdda76bc2ec2c12ee1ac
-    expected_flags:  # TODO: fill after reading the policy
+    expected_flags: []  # labeled: no red flags
 
   - id: tiktok
     platform: TikTok
@@ -19,23 +19,26 @@ policies:
     url: https://www.tiktok.com/legal/page/row/privacy-policy/en
     text_file: texts/tiktok.txt
     text_sha256: c646cefff5cdf4ba310da6e4f43cb67d697c7c098a6d4d890cdedec39595473a
-    expected_flags:  # TODO: fill after reading the policy
+    # RF02: sends personal information to trusted third parties and affiliates
+    # RF04: does not delete data
+    # RF07: collects biometric data
+    expected_flags: [RF02, RF04, RF07]
 
   - id: reddit
     platform: Reddit
     doc_type: privacy
     url: https://www.reddit.com/policies/privacy-policy
     text_file: texts/reddit.txt  # JS-rendered page: paste the text manually
-    text_sha256:
-    expected_flags:  # TODO: fill after reading the policy
+    text_sha256: f3f9ac176548e133b038150cdbdefb1590f4083814c701d68215bd2fc5798df6
+    expected_flags: [RF07]  # collects biometric data
 
   - id: duolingo
     platform: Duolingo
     doc_type: privacy
     url: https://www.duolingo.com/privacy
     text_file: texts/duolingo.txt  # JS-rendered page: paste the text manually
-    text_sha256:
-    expected_flags:  # TODO: fill after reading the policy
+    text_sha256: fe84ad4aff263b09e91c2ced0631a448d6d8507fcd2c8b99e7784658f2a4b909
+    expected_flags: [RF02]  # shares personal data for advertising purposes
 
   - id: liberty-bank
     platform: Liberty Bank
@@ -44,4 +47,4 @@ policies:
     url: https://libertybank.ge/en/samartlebrivi-inpormatsia/monatsemta-datsvis-politika
     text_file: texts/liberty-bank.txt
     text_sha256: 8a4f63f8c263b9ddf020c189165504d6f6a4b51b1dd658ef506cff2df5c466a7
-    expected_flags:  # TODO: fill after reading the policy
+    expected_flags:  # not labeled yet ("i don't know, this is a bank"); excluded from precision/recall

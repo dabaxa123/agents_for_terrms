@@ -41,6 +41,9 @@ def load_labels(path: Path) -> list[dict]:
     policies = yaml.safe_load(path.read_text(encoding="utf-8"))["policies"]
     for p in policies:
         exp = p.get("expected_flags")
+        # must be a list of rubric ids; a bare string would otherwise become a set of characters
+        if exp is not None and not (isinstance(exp, list) and all(re.fullmatch(r"RF\d{2}", str(f)) for f in exp)):
+            raise ValueError(f"{p.get('id')}: expected_flags must be a list like [RF02, RF07] or [], got {exp!r}")
         p["expected"] = None if exp is None else set(exp)
         p["path"] = path.parent / p["text_file"]  # text_file is relative to labels.yaml
         p["text_sha256"] = str(p.get("text_sha256") or "").strip()

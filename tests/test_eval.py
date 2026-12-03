@@ -120,3 +120,11 @@ def test_eval_failure_recorded(setup, monkeypatch):
     report = next(tmp_path.glob("results_*.md")).read_text(encoding="utf-8")
     assert "| m1 | 0 | 2 |" in report
     assert "TimeoutError: slow" in report
+
+
+@pytest.mark.parametrize("bad", ["none", "RF02 reason- shares data", "[RF02, shares data]"])
+def test_rejects_free_text_labels(tmp_path, bad):
+    labels = tmp_path / "labels.yaml"
+    labels.write_text(f"policies:\n  - id: x\n    text_file: x.txt\n    expected_flags: {bad}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="expected_flags must be a list"):
+        tg_eval.load_labels(labels)
