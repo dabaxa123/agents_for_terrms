@@ -18,7 +18,7 @@ def test_planted_flags_stored_with_review_verdict(conn, policy_text, fake_llm):
     assert analysis["verdict"] == "review"
     assert analysis["model"] == "test-model"
     assert analysis["served_model"] == "private/test-model-served"
-    assert analysis["rubric_version"] == "1"
+    assert analysis["rubric_version"] == analyzer.load_rubric()["version"] == "2"
 
     flags = {f["flag_id"]: f for f in db.get_flags(conn, out.analysis_id)}
     assert set(flags) == {"RF01", "RF05", "RF09"}
