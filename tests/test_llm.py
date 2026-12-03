@@ -81,6 +81,31 @@ def test_gives_up_after_three_retries(client):
         llm.analyze("sys", "doc", AnalysisResult)
 
 
+def _timeout():
+    return openai.APITimeoutError(request=httpx2.Request("POST", "https://example.invalid/v1/chat/completions"))
+
+
+def test_timeout_retried_only_once(client):
+    c = client(_timeout(), _timeout(), GOOD)
+    with pytest.raises(openai.APITimeoutError):
+        llm.analyze("sys", "doc", AnalysisResult)
+    assert len(c.calls) == 2
+
+
+def test_timeout_then_rate_limit_still_retried(client):
+    c = client(_timeout(), _status_error(openai.RateLimitError, 429), GOOD)
+    llm.analyze("sys", "doc", AnalysisResult)
+    assert len(c.calls) == 3
+
+
+def test_timeout_configurable(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "x")
+    monkeypatch.delenv("LLM_TIMEOUT", raising=False)
+    assert llm._client().timeout == 240
+    monkeypatch.setenv("LLM_TIMEOUT", "90")
+    assert llm._client().timeout == 90
+
+
 def test_strips_reasoning_before_parsing():
     text = '<think>maybe {"flags": []} is enough?</think>\n```json\n' + GOOD + "\n```"
     assert llm._parse(text, AnalysisResult).flags[0].quote == "q"

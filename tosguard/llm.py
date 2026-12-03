@@ -14,9 +14,11 @@ log = logging.getLogger(__name__)
 DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
 # openai/gpt-oss-120b is not in NIM's /v1/models list (checked 2026-12-03); closest-size large model
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-RETRIES = 3
+RETRIES = 3  # for 429/5xx/connection errors
+TIMEOUT_RETRIES = 1  # a slow model rarely gets faster on retry
+DEFAULT_TIMEOUT = 240.0
 REJECTED = (openai.BadRequestError, openai.UnprocessableEntityError)
-TRANSIENT = (openai.RateLimitError, openai.InternalServerError, openai.APIConnectionError)
+TRANSIENT = (openai.RateLimitError, openai.InternalServerError, openai.APIConnectionError)  # incl. APITimeoutError
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -49,7 +51,7 @@ def _client() -> openai.OpenAI:
     if not key:
         raise RuntimeError("LLM_API_KEY is not set")
     return openai.OpenAI(base_url=base_url(), api_key=key, max_retries=0,
-                         timeout=float(os.getenv("LLM_TIMEOUT", "300")))
+                         timeout=float(os.getenv("LLM_TIMEOUT") or DEFAULT_TIMEOUT))
 
 
 def _retry_after(err: Exception) -> float | None:
@@ -65,10 +67,15 @@ def _call(client: openai.OpenAI, messages: list[dict], fmt: dict | None):
               "max_tokens": int(os.getenv("LLM_MAX_TOKENS", "8192"))}
     if fmt:
         kwargs["response_format"] = fmt
+    timeouts = 0
     for attempt in range(RETRIES + 1):
         try:
             return client.chat.completions.create(**kwargs)
         except TRANSIENT as e:
+            if isinstance(e, openai.APITimeoutError):
+                timeouts += 1
+                if timeouts > TIMEOUT_RETRIES:
+                    raise
             if attempt == RETRIES:
                 raise
             delay = _retry_after(e) or 2 ** (attempt + 1)
