@@ -1,11 +1,15 @@
 # Ground truth for `python -m tosguard.eval`, using rubric v2 flag ids (RF01-RF15).
 # expected_flags left empty (null) = not labeled yet: the policy is still analyzed but excluded
 # from precision/recall. Write [] for "labeled, no red flags".
+# Inputs are frozen: the eval reads text_file only (relative to this file, gitignored) and refuses
+# to run if its sha256 differs from text_sha256. Fill empty hashes with: python -m tosguard.eval --hash
 policies:
   - id: mozilla-firefox
     platform: Mozilla
     doc_type: privacy
     url: https://www.mozilla.org/en-US/privacy/firefox/
+    text_file: texts/mozilla-firefox.txt
+    text_sha256: c75915689db1ecec75427200b533b76d3cf1fab75cb3fdda76bc2ec2c12ee1ac
     expected_flags:  # TODO: fill after reading the policy
 
   - id: tiktok
@@ -13,18 +17,24 @@ policies:
     doc_type: privacy
     # ROW = "other regions" version, the one that applies to users in Georgia
     url: https://www.tiktok.com/legal/page/row/privacy-policy/en
+    text_file: texts/tiktok.txt
+    text_sha256: c646cefff5cdf4ba310da6e4f43cb67d697c7c098a6d4d890cdedec39595473a
     expected_flags:  # TODO: fill after reading the policy
 
   - id: reddit
     platform: Reddit
     doc_type: privacy
     url: https://www.reddit.com/policies/privacy-policy
+    text_file: texts/reddit.txt  # JS-rendered page: paste the text manually
+    text_sha256:
     expected_flags:  # TODO: fill after reading the policy
 
   - id: duolingo
     platform: Duolingo
     doc_type: privacy
     url: https://www.duolingo.com/privacy
+    text_file: texts/duolingo.txt  # JS-rendered page: paste the text manually
+    text_sha256:
     expected_flags:  # TODO: fill after reading the policy
 
   - id: liberty-bank
@@ -32,4 +42,6 @@ policies:
     doc_type: privacy
     # Liberty Bank (Georgia), English data protection policy
     url: https://libertybank.ge/en/samartlebrivi-inpormatsia/monatsemta-datsvis-politika
+    text_file: texts/liberty-bank.txt
+    text_sha256: 8a4f63f8c263b9ddf020c189165504d6f6a4b51b1dd658ef506cff2df5c466a7
     expected_flags:  # TODO: fill after reading the policy

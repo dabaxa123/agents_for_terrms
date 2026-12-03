@@ -1,8 +1,12 @@
+import hashlib
 import json
 import logging
 import os
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeVar
 
@@ -24,6 +28,7 @@ T = TypeVar("T", bound=BaseModel)
 
 last_model: str | None = None  # model name reported by the most recent response
 _schema_mode_ok: dict[tuple[str, str], bool] = {}  # (base_url, model) -> json_schema accepted?
+_log_tag: ContextVar[str] = ContextVar("llm_log_tag", default="untagged")  # platform name for raw logs
 
 
 def load_env_file(path: str | os.PathLike = ".env") -> None:
@@ -62,11 +67,16 @@ def _retry_after(err: Exception) -> float | None:
         return None
 
 
-def _call(client: openai.OpenAI, messages: list[dict], fmt: dict | None):
+def _params(messages: list[dict], fmt: dict | None) -> dict:
     kwargs = {"model": model_name(), "messages": messages, "temperature": 0,
               "max_tokens": int(os.getenv("LLM_MAX_TOKENS", "8192"))}
     if fmt:
         kwargs["response_format"] = fmt
+    return kwargs
+
+
+def _call(client: openai.OpenAI, messages: list[dict], fmt: dict | None):
+    kwargs = _params(messages, fmt)
     timeouts = 0
     for attempt in range(RETRIES + 1):
         try:
@@ -126,18 +136,88 @@ def _parse(content: str, schema: type[T]) -> T:
     return schema.model_validate(_extract_json(_strip_reasoning(content)))
 
 
+# --- raw response logging ------------------------------------------------------
+
+@contextmanager
+def log_tag(tag: str):
+    token = _log_tag.set(tag)
+    try:
+        yield
+    finally:
+        _log_tag.reset(token)
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-")[:60] or "na"
+
+
+def _request_log(messages: list[dict], fmt: dict | None) -> dict:
+    params = _params(messages, fmt)
+    # the document (2nd message) is logged as size + hash; its text is in the DB
+    doc = messages[1]["content"]
+    params["messages"] = [m if i != 1 else {"role": "user", "chars": len(doc),
+                                            "sha256": hashlib.sha256(doc.encode("utf-8")).hexdigest()}
+                          for i, m in enumerate(messages)]
+    return {"base_url": base_url(), **params}
+
+
+def _response_log(resp) -> dict:
+    if hasattr(resp, "model_dump"):
+        return resp.model_dump(mode="json")  # includes extra fields such as reasoning_content
+    choice = resp.choices[0]
+    return {"model": resp.model, "finish_reason": choice.finish_reason, "content": choice.message.content}
+
+
+def _write_log(record: dict) -> None:
+    try:
+        folder = Path(os.getenv("TOSGUARD_LOG_DIR") or "logs/llm")
+        folder.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(timezone.utc)
+        stem = f"{now:%Y%m%dT%H%M%S}.{now.microsecond // 1000:03d}_{_slug(model_name())}_{_slug(_log_tag.get())}"
+        path, n = folder / f"{stem}.json", 2
+        while path.exists():
+            path, n = folder / f"{stem}_{n}.json", n + 1
+        record = {"timestamp": now.isoformat(), "platform": _log_tag.get(), **record}
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    except Exception as e:  # logging must never break an analysis
+        log.warning("could not write raw LLM log: %s", e)
+
+
+def _logged_call(client: openai.OpenAI, messages: list[dict], fmt: dict | None, stage: str):
+    record = {"stage": stage, "request": _request_log(messages, fmt)}
+    started = time.perf_counter()
+    try:
+        resp = _call(client, messages, fmt)
+    except Exception as e:
+        record.update(duration_s=round(time.perf_counter() - started, 2), api_error=f"{type(e).__name__}: {e}")
+        _write_log(record)
+        raise
+    record.update(duration_s=round(time.perf_counter() - started, 2), response=_response_log(resp))
+    return resp, record
+
+
+def _parse_logged(resp, record: dict, schema: type[T]) -> T:
+    try:
+        return _parse(_content(resp), schema)
+    except (ValueError, ValidationError) as e:
+        record["parse_error"] = str(e)
+        raise
+    finally:
+        _write_log(record)
+
+
 def analyze(system_prompt: str, document_text: str, schema: type[T]) -> T:
     global last_model
     client = _client()
     key = (base_url(), model_name())
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": document_text}]
-    resp, fmt = None, None
+    resp, record, fmt = None, None, None
 
     if _schema_mode_ok.get(key, True):
         fmt = {"type": "json_schema",
                "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()}}
         try:
-            resp = _call(client, messages, fmt)
+            resp, record = _logged_call(client, messages, fmt, "json_schema")
             _schema_mode_ok[key] = True
         except REJECTED as e:
             log.info("json_schema rejected (%s); falling back to JSON mode", e.status_code)
@@ -150,23 +230,22 @@ def analyze(system_prompt: str, document_text: str, schema: type[T]) -> T:
                        + json.dumps(schema.model_json_schema())}
         fmt = {"type": "json_object"}
         try:
-            resp = _call(client, messages, fmt)
+            resp, record = _logged_call(client, messages, fmt, "json_object")
         except REJECTED:
             fmt = None
-            resp = _call(client, messages, fmt)
+            resp, record = _logged_call(client, messages, fmt, "plain")
 
-    content = _content(resp)
     try:
-        result = _parse(content, schema)
+        result = _parse_logged(resp, record, schema)
     except (ValueError, ValidationError) as e:
         log.warning("invalid model output, re-asking once: %s", str(e)[:300])
         messages += [
-            {"role": "assistant", "content": content},
+            {"role": "assistant", "content": resp.choices[0].message.content or ""},
             {"role": "user", "content": f"Your reply was invalid: {str(e)[:2000]}\n"
                                         "Reply again with only the corrected JSON object."},
         ]
-        resp = _call(client, messages, fmt)
-        result = _parse(_content(resp), schema)
+        resp, record = _logged_call(client, messages, fmt, "reask")
+        result = _parse_logged(resp, record, schema)
 
     last_model = resp.model or model_name()
     return result

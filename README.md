@@ -29,15 +29,23 @@ The database defaults to `tosguard.db` (override with `--db` or `TOSGUARD_DB`).
 
 ## Evaluation
 
-Labels live in `eval/labels.yaml` (`expected_flags` per policy; empty = not labeled yet).
-Policy texts are stored in `eval/eval.db` (gitignored); reports go to `eval/results_<date>.md` (committed).
+Inputs are frozen: `eval/labels.yaml` lists each policy with `text_file` (under `eval/texts/`, gitignored),
+`text_sha256` and `expected_flags` (empty = not labeled yet). The eval never fetches live and refuses to run
+if any file is missing, empty or differs from its recorded hash.
 
 ```powershell
-python -m tosguard.eval --fetch-only        # fetch/store policies, print sizes
+python -m tosguard.eval --hash   # after pasting/replacing a text: fill empty text_sha256 values
 python -m tosguard.eval --models nvidia/nemotron-3.5-super-vl-120b-a12b,nvidia/nemotron-3-ultra-550b-a55b,stepfun-ai/step-5-preview,moonshotai/kimi-k3.1-pro
 ```
 
-Cached analyses (same text, rubric and model) are reused; `--force` re-runs the LLM, `--refetch` downloads the policies again.
+Cached analyses (same text, rubric and model) are reused; `--force` re-runs the LLM.
+Analyses are stored in `eval/eval.db` (gitignored); reports go to `eval/results_<date>.md` (committed).
+
+## Raw LLM logs
+
+Every LLM response (CLI and eval) is saved before parsing to `logs/llm/<timestamp>_<model>_<platform>.json`
+with the request parameters (the document as length + sha256), the full response including any reasoning,
+and the API or parse error if there was one. Override the folder with `TOSGUARD_LOG_DIR`. `logs/` is gitignored.
 
 ## Tests
 

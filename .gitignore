@@ -19,6 +19,7 @@ venv/
 *.sqlite
 *.sqlite3
 data/
+eval/texts/
 
 # Tooling caches
 .pytest_cache/

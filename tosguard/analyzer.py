@@ -223,7 +223,8 @@ def process(conn: sqlite3.Connection, platform: str, doc_type: str, url: str, te
         return Outcome(platform_id, document_id, existing["id"], existing["verdict"], new_doc, True)
 
     started = time.perf_counter()
-    out = analyze_text(text, doc_type, rubric)
+    with llm.log_tag(platform):
+        out = analyze_text(text, doc_type, rubric)
     duration = round(time.perf_counter() - started, 1)
     analysis_id = db.save_analysis(conn, document_id, str(rubric["version"]), out.model,
                                    out.verdict, out.summary, out.flags, out.served_model,

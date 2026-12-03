@@ -53,3 +53,11 @@ def result(*flags: tuple[str, str], summary: str = "summary") -> AnalysisResult:
 @pytest.fixture(autouse=True)
 def _clear_rubric_cache():
     analyzer.load_rubric.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def log_dir(tmp_path, monkeypatch):
+    # keep raw LLM logs out of the repo during tests
+    d = tmp_path / "llm-logs"
+    monkeypatch.setenv("TOSGUARD_LOG_DIR", str(d))
+    return d

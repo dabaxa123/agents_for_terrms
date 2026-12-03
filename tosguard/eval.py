@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import re
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from tosguard import analyzer, db, fetcher, llm
+from tosguard import analyzer, db, llm
 
 ROOT = Path(__file__).resolve().parent.parent
 EVAL_DIR = ROOT / "eval"
@@ -41,38 +42,82 @@ def load_labels(path: Path) -> list[dict]:
     for p in policies:
         exp = p.get("expected_flags")
         p["expected"] = None if exp is None else set(exp)
+        p["path"] = path.parent / p["text_file"]  # text_file is relative to labels.yaml
+        p["text_sha256"] = str(p.get("text_sha256") or "").strip()
     return policies
 
 
-def load_texts(conn, policies: list[dict], refetch: bool) -> dict[str, dict]:
-    # policy id -> {"document_id", "text", "chars", "sha", "error"}; texts stay in the (gitignored) DB
-    docs = {}
+def read_text(path: Path) -> str:
+    # utf-8-sig drops a Notepad BOM; text mode normalizes CRLF, so the hash is stable across editors
+    return path.read_text(encoding="utf-8-sig")
+
+
+# --- frozen inputs ------------------------------------------------------------
+
+def check_texts(policies: list[dict]) -> tuple[dict[str, str], list[str]]:
+    texts, problems = {}, []
     for p in policies:
-        row = None if refetch else db.latest_document_by_url(conn, p["url"])
-        if row is None:
-            try:
-                text = fetcher.fetch(p["url"])
-            except Exception as e:
-                docs[p["id"]] = {"error": f"{type(e).__name__}: {e}"}
-                continue
-            pid = db.get_or_create_platform(conn, p["platform"], fetcher.domain_of(p["url"]))
-            doc_id, _ = db.upsert_document(conn, pid, p["doc_type"], p["url"], text)
-            row = conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
-        docs[p["id"]] = {"document_id": row["id"], "text": row["text"], "chars": len(row["text"]),
-                         "sha": row["sha256"], "error": None}
-    return docs
+        if not p["path"].is_file():
+            problems.append(f"{p['id']}: missing file {p['path']}")
+            continue
+        text = read_text(p["path"])
+        if not text.strip():
+            problems.append(f"{p['id']}: {p['path'].name} is empty (paste the policy text, then run --hash)")
+        elif not p["text_sha256"]:
+            problems.append(f"{p['id']}: text_sha256 is empty (run --hash)")
+        elif db.sha256(text) != p["text_sha256"]:
+            problems.append(f"{p['id']}: {p['path'].name} changed: sha256 {db.sha256(text)[:12]} "
+                            f"!= labels.yaml {p['text_sha256'][:12]}")
+        else:
+            texts[p["id"]] = text
+    return texts, problems
 
 
-def run_model(conn, model: str, policies: list[dict], docs: dict, force: bool) -> list[Run]:
+def write_hashes(labels_path: Path, hashes: dict[str, str]) -> None:
+    # line edit instead of yaml.dump so comments in labels.yaml survive
+    lines = labels_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    current = None
+    for i, line in enumerate(lines):
+        m = re.match(r"\s*-\s*id:\s*(\S+)", line)
+        if m:
+            current = m.group(1)
+            continue
+        m = re.match(r"(\s*)text_sha256:\s*(?:\"\"|'')?\s*(?:#.*)?$", line.rstrip("\r\n"))
+        if m and current in hashes:
+            lines[i] = f"{m.group(1)}text_sha256: {hashes[current]}\n"
+    labels_path.write_text("".join(lines), encoding="utf-8")
+
+
+def cmd_hash(labels_path: Path, policies: list[dict]) -> int:
+    hashes = {}
+    for p in policies:
+        if not p["path"].is_file():
+            status = "missing file"
+        elif not (text := read_text(p["path"])).strip():
+            status = "empty file, skipped"
+        elif not p["text_sha256"]:
+            hashes[p["id"]] = db.sha256(text)
+            status = f"hashed {hashes[p['id']][:12]}"
+        elif db.sha256(text) == p["text_sha256"]:
+            status = "ok (already set)"
+        else:
+            status = "MISMATCH: file changed; clear text_sha256 to re-hash deliberately"
+        print(f"{p['id']:<20} {status}")
+    if hashes:
+        write_hashes(labels_path, hashes)
+        print(f"wrote {len(hashes)} hash(es) to {labels_path}")
+    return 0
+
+
+# --- evaluation ---------------------------------------------------------------
+
+def run_model(conn, model: str, policies: list[dict], texts: dict[str, str], force: bool) -> list[Run]:
     os.environ["LLM_MODEL"] = model
     runs = []
     for p in policies:
-        doc = docs[p["id"]]
-        if doc["error"]:
-            continue
         run = Run(p["id"], model, expected=p["expected"])
         try:
-            out = analyzer.process(conn, p["platform"], p["doc_type"], p["url"], doc["text"], force=force)
+            out = analyzer.process(conn, p["platform"], p["doc_type"], p["url"], texts[p["id"]], force=force)
         except Exception as e:
             run.error = f"{type(e).__name__}: {str(e)[:200]}"
             runs.append(run)
@@ -119,7 +164,8 @@ def _flags(s: set[str] | None) -> str:
     return "not labeled" if s is None else (" ".join(sorted(s)) or "none")
 
 
-def render(models: list[str], policies: list[dict], docs: dict, runs: list[Run], rubric_version: str) -> str:
+def render(models: list[str], policies: list[dict], texts: dict[str, str], runs: list[Run],
+           rubric_version: str) -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     n_labeled = sum(p["expected"] is not None for p in policies)
     lines = [
@@ -127,7 +173,11 @@ def render(models: list[str], policies: list[dict], docs: dict, runs: list[Run],
         f"Rubric v{rubric_version}. {len(policies)} policies, {n_labeled} labeled. "
         "Precision/recall count distinct flag ids per document (labeled policies only). "
         "Time is LLM analysis time; cached rows show the time of the original run.", "",
-        "## Summary", "",
+        "## Inputs", "", "| Policy | Text file | Chars | sha256 |", "|---|---|---|---|",
+    ]
+    lines += [f"| {p['id']} | {p['text_file']} | {len(texts[p['id']]):,} | {p['text_sha256'][:12]} |" for p in policies]
+    lines += [
+        "", "## Summary", "",
         "| Model | Runs ok | Failures | Labeled | TP | FP | FN | Precision | Recall | Dropped quotes | Avg time (s) |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
@@ -141,27 +191,21 @@ def render(models: list[str], policies: list[dict], docs: dict, runs: list[Run],
     lines += [f"| {m} | {_counts(s['fp_by_flag'])} | {_counts(s['fn_by_flag'])} |" for m, s in summaries.items()]
 
     lines += ["", "## Per policy", "",
-              "| Policy | Chars | Expected | Model | Verdict | Flags | FP | FN | Dropped | Time (s) |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
-    by_id = {p["id"]: p for p in policies}
+              "| Policy | Expected | Model | Verdict | Flags | FP | FN | Dropped | Time (s) |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
-        chars = f"{docs[r.policy]['chars']:,}"
         if r.error:
-            lines.append(f"| {r.policy} | {chars} | {_flags(by_id[r.policy]['expected'])} | {r.model} "
-                         f"| FAILED | - | - | - | - | - |")
+            lines.append(f"| {r.policy} | {_flags(r.expected)} | {r.model} | FAILED | - | - | - | - | - |")
             continue
         fp = _flags(r.fp) if r.expected is not None else "-"
         fn = _flags(r.fn) if r.expected is not None else "-"
         t = f"{r.duration_s}{' (cached)' if r.cached else ''}" if r.duration_s is not None else "?"
-        lines.append(f"| {r.policy} | {chars} | {_flags(r.expected)} | {r.model} | {r.verdict} "
+        lines.append(f"| {r.policy} | {_flags(r.expected)} | {r.model} | {r.verdict} "
                      f"| {_flags(r.flags)} | {fp} | {fn} | {r.dropped if r.dropped is not None else '?'} | {t} |")
 
     failures = [r for r in runs if r.error]
     if failures:
         lines += ["", "## Failures", ""] + [f"- {r.model} / {r.policy}: {r.error}" for r in failures]
-    skipped = {pid: d["error"] for pid, d in docs.items() if d["error"]}
-    if skipped:
-        lines += ["", "## Skipped policies (fetch failed)", ""] + [f"- {k}: {v}" for k, v in skipped.items()]
     return "\n".join(lines) + "\n"
 
 
@@ -173,60 +217,55 @@ def results_path(out_dir: Path) -> Path:
     return path
 
 
-def print_fetch_table(policies: list[dict], docs: dict) -> None:
-    print(f"{'policy':<20} {'chars':>8}  {'sha':<12}  status")
-    for p in policies:
-        d = docs[p["id"]]
-        if d["error"]:
-            print(f"{p['id']:<20} {'-':>8}  {'-':<12}  FAILED {d['error']}")
-        else:
-            print(f"{p['id']:<20} {d['chars']:>8,}  {d['sha'][:12]}  ok")
-
-
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     llm.load_env_file()
-    ap = argparse.ArgumentParser(prog="tosguard.eval")
+    ap = argparse.ArgumentParser(prog="tosguard.eval", description="Evaluate models on frozen policy texts.")
     ap.add_argument("--models", help="comma-separated model ids")
     ap.add_argument("--labels", type=Path, default=EVAL_DIR / "labels.yaml")
     ap.add_argument("--db", type=Path, default=EVAL_DIR / "eval.db")
     ap.add_argument("--out-dir", type=Path, default=EVAL_DIR)
     ap.add_argument("--force", action="store_true", help="re-run the LLM even when a cached analysis exists")
-    ap.add_argument("--refetch", action="store_true", help="fetch policies again instead of using stored text")
-    ap.add_argument("--fetch-only", action="store_true", help="fetch/store policies and print their sizes")
+    ap.add_argument("--hash", action="store_true", help="fill empty text_sha256 values in labels.yaml")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    if not args.fetch_only and not args.models:
-        ap.error("--models is required unless --fetch-only")
 
     policies = load_labels(args.labels)
+    if args.hash:
+        return cmd_hash(args.labels, policies)
+    if not args.models:
+        ap.error("--models is required")
+
+    # never fetch live: every input must be a hashed, unchanged text file
+    texts, problems = check_texts(policies)
+    if problems:
+        print("refusing to run, inputs are not frozen:", file=sys.stderr)
+        for msg in problems:
+            print(f"  - {msg}", file=sys.stderr)
+        return 2
+
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
     conn = db.connect(args.db)
+    original_model = os.environ.get("LLM_MODEL")
+    runs: list[Run] = []
     try:
-        docs = load_texts(conn, policies, args.refetch)
-        if args.fetch_only:
-            print_fetch_table(policies, docs)
-            return 0
-        models = [m.strip() for m in args.models.split(",") if m.strip()]
-        original_model = os.environ.get("LLM_MODEL")
-        runs: list[Run] = []
-        try:
-            for m in models:
-                runs += run_model(conn, m, policies, docs, args.force)
-        finally:
-            if original_model is None:
-                os.environ.pop("LLM_MODEL", None)
-            else:
-                os.environ["LLM_MODEL"] = original_model
-        report = render(models, policies, docs, runs, str(analyzer.load_rubric()["version"]))
-        print(report)
-        args.out_dir.mkdir(parents=True, exist_ok=True)
-        path = results_path(args.out_dir)
-        path.write_text(report, encoding="utf-8")
-        print(f"saved {path}")
-        return 0
+        for m in models:
+            runs += run_model(conn, m, policies, texts, args.force)
     finally:
         conn.close()
+        if original_model is None:
+            os.environ.pop("LLM_MODEL", None)
+        else:
+            os.environ["LLM_MODEL"] = original_model
+
+    report = render(models, policies, texts, runs, str(analyzer.load_rubric()["version"]))
+    print(report)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    path = results_path(args.out_dir)
+    path.write_text(report, encoding="utf-8")
+    print(f"saved {path}")
+    return 0
 
 
 if __name__ == "__main__":

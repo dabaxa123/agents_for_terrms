@@ -1,47 +1,105 @@
+import pytest
+
+from tosguard import db, fetcher, llm
 from tosguard import eval as tg_eval
-from tosguard import fetcher, llm
 from tests.conftest import RF01_QUOTE, RF05_QUOTE, RF09_QUOTE, result
 
-LABELS = """
+LABELS = """# comment kept by --hash
 policies:
   - id: labeled
     platform: Acme
     doc_type: tos
     url: https://acme.example/terms
+    text_file: texts/labeled.txt
+    text_sha256:   # filled by --hash
     expected_flags: [RF01, RF05, RF12]
   - id: unlabeled
     platform: Beta
     doc_type: privacy
     url: https://beta.example/privacy
+    text_file: texts/unlabeled.txt
+    text_sha256:
     expected_flags:  # TODO
-  - id: broken
-    platform: Gamma
-    doc_type: privacy
-    url: https://gamma.example/privacy
-    expected_flags: []
 """
 
 
-def test_eval_end_to_end(tmp_path, monkeypatch, policy_text, fake_llm):
+@pytest.fixture
+def setup(tmp_path, monkeypatch, policy_text):
+    (tmp_path / "texts").mkdir()
+    (tmp_path / "texts" / "labeled.txt").write_text(policy_text, encoding="utf-8")
+    (tmp_path / "texts" / "unlabeled.txt").write_text(policy_text + "\nBeta addendum.", encoding="utf-8")
     labels = tmp_path / "labels.yaml"
     labels.write_text(LABELS, encoding="utf-8")
 
-    def fake_fetch(url):
-        if "gamma" in url:
-            raise ValueError("JS-rendered")
-        return policy_text if "acme" in url else policy_text + "\nBeta addendum."
+    def no_fetch(url):
+        raise AssertionError("eval must not fetch")
 
-    monkeypatch.setattr(fetcher, "fetch", fake_fetch)
+    monkeypatch.setattr(fetcher, "fetch", no_fetch)
+    args = ["--labels", str(labels), "--db", str(tmp_path / "e.db"), "--out-dir", str(tmp_path)]
+    return tmp_path, labels, args
+
+
+def test_hash_fills_empty_hashes_and_keeps_comments(setup, policy_text):
+    tmp_path, labels, args = setup
+    assert tg_eval.main(args + ["--hash"]) == 0
+    text = labels.read_text(encoding="utf-8")
+    assert f"text_sha256: {db.sha256(policy_text)}" in text
+    assert "# comment kept by --hash" in text and "# TODO" in text
+    assert [p["text_sha256"] for p in tg_eval.load_labels(labels)] == [
+        db.sha256(policy_text), db.sha256(policy_text + "\nBeta addendum.")]
+
+
+def test_hash_skips_empty_file(setup):
+    tmp_path, labels, args = setup
+    (tmp_path / "texts" / "unlabeled.txt").write_text("", encoding="utf-8")
+    tg_eval.main(args + ["--hash"])
+    assert [bool(p["text_sha256"]) for p in tg_eval.load_labels(labels)] == [True, False]
+
+
+def test_crlf_and_bom_do_not_change_hash(setup, policy_text):
+    tmp_path, labels, args = setup
+    tg_eval.main(args + ["--hash"])
+    (tmp_path / "texts" / "labeled.txt").write_bytes(b"\xef\xbb\xbf" + policy_text.replace("\n", "\r\n").encode("utf-8"))
+    texts, problems = tg_eval.check_texts(tg_eval.load_labels(labels))
+    assert problems == [] and texts["labeled"] == policy_text
+
+
+@pytest.mark.parametrize("breakage, message", [
+    ("changed", "changed: sha256"),
+    ("empty", "is empty"),
+    ("missing", "missing file"),
+    ("unhashed", "text_sha256 is empty"),
+])
+def test_refuses_unfrozen_inputs(setup, fake_llm, capsys, breakage, message):
+    tmp_path, labels, args = setup
+    if breakage != "unhashed":
+        tg_eval.main(args + ["--hash"])
+    f = tmp_path / "texts" / "labeled.txt"
+    if breakage == "changed":
+        f.write_text(f.read_text(encoding="utf-8") + " edited", encoding="utf-8")
+    elif breakage == "empty":
+        f.write_text("", encoding="utf-8")
+    elif breakage == "missing":
+        f.unlink()
+    fake_llm["results"] = [result()]
+
+    assert tg_eval.main(args + ["--models", "m1"]) == 2
+    assert message in capsys.readouterr().err
+    assert fake_llm["calls"] == [] and not list(tmp_path.glob("results_*.md"))
+
+
+def test_eval_end_to_end(setup, fake_llm, log_dir):
+    tmp_path, labels, args = setup
+    tg_eval.main(args + ["--hash"])
     # RF01 + RF05 correct, RF09 false positive, RF12 missed
     fake_llm["results"] = [result(("RF01", RF01_QUOTE), ("RF05", RF05_QUOTE), ("RF09", RF09_QUOTE))]
-    args = ["--labels", str(labels), "--db", str(tmp_path / "e.db"), "--out-dir", str(tmp_path)]
 
     assert tg_eval.main(args + ["--models", "m1,m2"]) == 0
-    report = (tmp_path / sorted(p.name for p in tmp_path.glob("results_*.md"))[0]).read_text(encoding="utf-8")
+    report = next(tmp_path.glob("results_*.md")).read_text(encoding="utf-8")
     assert "| m1 | 2 | 0 | 1 | 2 | 1 | 1 | 67% | 67% | 0 |" in report
     assert "| m1 | RF09 | RF12 |" in report
-    assert "broken: ValueError: JS-rendered" in report
-    assert len(fake_llm["calls"]) == 4  # 2 models x 2 fetchable policies
+    assert "| labeled | texts/labeled.txt |" in report
+    assert len(fake_llm["calls"]) == 4  # 2 models x 2 policies
 
     # second run reuses cached analyses and writes a new results file
     assert tg_eval.main(args + ["--models", "m1"]) == 0
@@ -50,17 +108,15 @@ def test_eval_end_to_end(tmp_path, monkeypatch, policy_text, fake_llm):
     assert llm.model_name() == "test-model"  # LLM_MODEL restored
 
 
-def test_eval_failure_recorded(tmp_path, monkeypatch, policy_text):
-    labels = tmp_path / "labels.yaml"
-    labels.write_text(LABELS, encoding="utf-8")
-    monkeypatch.setattr(fetcher, "fetch", lambda url: policy_text)
+def test_eval_failure_recorded(setup, monkeypatch):
+    tmp_path, labels, args = setup
+    tg_eval.main(args + ["--hash"])
 
     def boom(*a, **k):
         raise TimeoutError("slow")
 
     monkeypatch.setattr(llm, "analyze", boom)
-    assert tg_eval.main(["--labels", str(labels), "--db", str(tmp_path / "e.db"),
-                         "--out-dir", str(tmp_path), "--models", "m1"]) == 0
+    assert tg_eval.main(args + ["--models", "m1"]) == 0
     report = next(tmp_path.glob("results_*.md")).read_text(encoding="utf-8")
-    assert "| m1 | 0 | 3 |" in report
+    assert "| m1 | 0 | 2 |" in report
     assert "TimeoutError: slow" in report

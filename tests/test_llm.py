@@ -113,3 +113,33 @@ def test_strips_reasoning_before_parsing():
     assert llm._parse(harmony, AnalysisResult).verdict_summary == "s"
     unopened = 'reasoning here {"a": 1}</think>' + GOOD
     assert llm._parse(unopened, AnalysisResult).verdict_summary == "s"
+
+
+def _logs(log_dir):
+    import json
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(log_dir.glob("*.json"))]
+
+
+def test_raw_response_logged_with_request_params(client, log_dir, monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "vendor/some-model")
+    client(GOOD)
+    with llm.log_tag("Acme Notes"):
+        llm.analyze("sys prompt", "the document", AnalysisResult)
+    files = list(log_dir.glob("*.json"))
+    assert len(files) == 1 and files[0].name.endswith("_vendor-some-model_Acme-Notes.json")
+    rec = _logs(log_dir)[0]
+    assert rec["platform"] == "Acme Notes" and rec["stage"] == "json_schema"
+    assert rec["request"]["model"] == "vendor/some-model" and rec["request"]["temperature"] == 0
+    assert rec["request"]["response_format"]["type"] == "json_schema"
+    assert rec["request"]["messages"][1] == {"role": "user", "chars": 12, "sha256": rec["request"]["messages"][1]["sha256"]}
+    assert rec["response"]["content"] == GOOD and "parse_error" not in rec
+
+
+def test_parse_error_and_api_error_logged(client, log_dir):
+    client(_status_error(openai.BadRequestError, 400), "not json at all", GOOD)
+    llm.analyze("sys", "doc", AnalysisResult)
+    recs = _logs(log_dir)
+    assert [r["stage"] for r in recs] == ["json_schema", "json_object", "reask"]
+    assert "BadRequestError" in recs[0]["api_error"]
+    assert recs[1]["response"]["content"] == "not json at all" and "no JSON object" in recs[1]["parse_error"]
+    assert "parse_error" not in recs[2]
