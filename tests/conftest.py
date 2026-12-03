@@ -36,6 +36,7 @@ def fake_llm(monkeypatch):
 
     def fake(system_prompt, document_text, schema):
         state["calls"].append(document_text)
+        llm.last_model = "private/test-model-served"  # NIM reports a different name than requested
         return state["results"].pop(0) if len(state["results"]) > 1 else state["results"][0]
 
     monkeypatch.setattr(llm, "analyze", fake)

@@ -6,13 +6,30 @@ from pathlib import Path
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
+# schema.sql is the v0 baseline; MIGRATIONS[i] upgrades to version i+1 (tracked in PRAGMA user_version)
+MIGRATIONS = [
+    # 1: analyses.model = requested model (LLM_MODEL, cache key); served_model = name the API reported.
+    #    Old rows stored the served name in model; the requested name can't be recovered.
+    """
+    ALTER TABLE analyses ADD COLUMN served_model TEXT;
+    UPDATE analyses SET served_model = model;
+    """,
+]
+
 
 def connect(path: str | os.PathLike | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path or os.getenv("TOSGUARD_DB", "tosguard.db"))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    migrate(conn)
     return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    for target, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+        conn.executescript(f"BEGIN; {sql} PRAGMA user_version = {target}; COMMIT;")
 
 
 def now() -> str:
@@ -75,11 +92,12 @@ def find_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: st
 
 
 def save_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: str, model: str,
-                  verdict: str, summary: str, flags: list[dict]) -> int:
+                  verdict: str, summary: str, flags: list[dict], served_model: str | None = None) -> int:
     with conn:
         cur = conn.execute(
-            "INSERT INTO analyses (document_id, rubric_version, model, verdict, summary, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (document_id, rubric_version, model, verdict, summary, now()),
+            "INSERT INTO analyses (document_id, rubric_version, model, served_model, verdict, summary, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (document_id, rubric_version, model, served_model, verdict, summary, now()),
         )
         analysis_id = cur.lastrowid
         conn.executemany(

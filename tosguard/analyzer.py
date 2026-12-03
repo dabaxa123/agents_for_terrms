@@ -35,7 +35,8 @@ class AnalysisResult(BaseModel):
 class AnalysisOutput:
     verdict: str
     summary: str
-    model: str
+    model: str  # requested (LLM_MODEL)
+    served_model: str | None
     flags: list[dict] = field(default_factory=list)
     dropped: list[dict] = field(default_factory=list)
 
@@ -156,6 +157,7 @@ def analyze_text(text: str, doc_type: str, rubric: dict | None = None) -> Analys
     severity = {f["id"]: f["severity"] for f in rubric["flags"]}
     system_prompt = build_system_prompt(rubric, doc_type)
     chunks = split_chunks(text)
+    llm.last_model = None
 
     raw: list[Flag] = []
     summaries: list[str] = []
@@ -199,7 +201,8 @@ def analyze_text(text: str, doc_type: str, rubric: dict | None = None) -> Analys
     return AnalysisOutput(
         verdict=compute_verdict(kept),
         summary="\n\n".join(s for s in summaries if s),
-        model=llm.last_model or llm.model_name(),
+        model=llm.model_name(),
+        served_model=llm.last_model,
         flags=kept,
         dropped=dropped,
     )
@@ -220,5 +223,5 @@ def process(conn: sqlite3.Connection, platform: str, doc_type: str, url: str, te
 
     out = analyze_text(text, doc_type, rubric)
     analysis_id = db.save_analysis(conn, document_id, str(rubric["version"]), out.model,
-                                   out.verdict, out.summary, out.flags)
+                                   out.verdict, out.summary, out.flags, out.served_model)
     return Outcome(platform_id, document_id, analysis_id, out.verdict, new_doc, False, out.dropped)

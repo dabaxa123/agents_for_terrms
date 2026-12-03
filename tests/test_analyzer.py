@@ -1,4 +1,5 @@
 import logging
+import sqlite3
 
 from tosguard import analyzer, db
 from tests.conftest import RF01_QUOTE, RF05_QUOTE, RF09_QUOTE, result
@@ -16,6 +17,7 @@ def test_planted_flags_stored_with_review_verdict(conn, policy_text, fake_llm):
     analysis = conn.execute("SELECT * FROM analyses WHERE id = ?", (out.analysis_id,)).fetchone()
     assert analysis["verdict"] == "review"
     assert analysis["model"] == "test-model"
+    assert analysis["served_model"] == "private/test-model-served"
     assert analysis["rubric_version"] == "1"
 
     flags = {f["flag_id"]: f for f in db.get_flags(conn, out.analysis_id)}
@@ -58,7 +60,7 @@ def test_sha256_dedupe(conn, policy_text, fake_llm):
     assert first.new_document and not second.new_document
     assert first.document_id == second.document_id
     assert conn.execute("SELECT count(*) FROM documents").fetchone()[0] == 1
-    # unchanged text: stored analysis reused, no second LLM call
+    # unchanged text: reused even though the API reported a different model name
     assert second.reused_analysis and len(fake_llm["calls"]) == 1
 
     forced = analyzer.process(conn, "Acme Notes", "tos", URL, policy_text, force=True)
@@ -113,3 +115,23 @@ def test_split_chunks_cover_text_with_overlap(monkeypatch, policy_text):
     assert chunks[0] == policy_text[:len(chunks[0])]
     assert chunks[-1] == policy_text[-len(chunks[-1]):]
     assert all(len(c) <= 500 for c in chunks)
+
+
+def test_migration_adds_served_model(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(db.SCHEMA_PATH.read_text(encoding="utf-8"))  # v0 schema, user_version 0
+    old.executescript("""
+        INSERT INTO platforms (name, domain, created_at) VALUES ('P', 'p.example', 't');
+        INSERT INTO documents (platform_id, doc_type, url, text, sha256, fetched_at) VALUES (1, 'tos', 'u', 'x', 'h', 't');
+        INSERT INTO analyses (document_id, rubric_version, model, verdict, summary, created_at)
+            VALUES (1, '1', 'private/served-name', 'ok', 's', 't');
+    """)
+    old.close()
+
+    conn = db.connect(path)
+    row = conn.execute("SELECT model, served_model FROM analyses").fetchone()
+    assert tuple(row) == ("private/served-name", "private/served-name")
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+    conn.close()
+    db.connect(path).close()  # re-connecting is a no-op

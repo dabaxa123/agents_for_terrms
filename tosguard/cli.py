@@ -46,8 +46,9 @@ def _print_latest(conn, platform) -> None:
         print("  no analyses yet")
     for a in rows:
         print(f"\n[{a['doc_type']}] {a['url']}")
+        served = f" (served as {a['served_model']})" if a["served_model"] and a["served_model"] != a["model"] else ""
         print(f"  fetched {a['fetched_at']}  sha {a['sha256'][:12]}  analyzed {a['created_at']}"
-              f"  rubric v{a['rubric_version']}  model {a['model']}")
+              f"  rubric v{a['rubric_version']}  model {a['model']}{served}")
         print(f"  VERDICT: {a['verdict'].upper()}")
         if a["summary"]:
             print(_wrap(a["summary"], "  "))
