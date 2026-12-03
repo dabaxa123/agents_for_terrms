@@ -1,0 +1,35 @@
+# Ground truth for `python -m tosguard.eval`, using rubric v2 flag ids (RF01-RF15).
+# expected_flags left empty (null) = not labeled yet: the policy is still analyzed but excluded
+# from precision/recall. Write [] for "labeled, no red flags".
+policies:
+  - id: mozilla-firefox
+    platform: Mozilla
+    doc_type: privacy
+    url: https://www.mozilla.org/en-US/privacy/firefox/
+    expected_flags:  # TODO: fill after reading the policy
+
+  - id: tiktok
+    platform: TikTok
+    doc_type: privacy
+    # ROW = "other regions" version, the one that applies to users in Georgia
+    url: https://www.tiktok.com/legal/page/row/privacy-policy/en
+    expected_flags:  # TODO: fill after reading the policy
+
+  - id: reddit
+    platform: Reddit
+    doc_type: privacy
+    url: https://www.reddit.com/policies/privacy-policy
+    expected_flags:  # TODO: fill after reading the policy
+
+  - id: duolingo
+    platform: Duolingo
+    doc_type: privacy
+    url: https://www.duolingo.com/privacy
+    expected_flags:  # TODO: fill after reading the policy
+
+  - id: liberty-bank
+    platform: Liberty Bank
+    doc_type: privacy
+    # Liberty Bank (Georgia), English data protection policy
+    url: https://libertybank.ge/en/samartlebrivi-inpormatsia/monatsemta-datsvis-politika
+    expected_flags:  # TODO: fill after reading the policy

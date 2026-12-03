@@ -1,5 +1,6 @@
 import logging
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -221,7 +222,10 @@ def process(conn: sqlite3.Connection, platform: str, doc_type: str, url: str, te
     if existing:
         return Outcome(platform_id, document_id, existing["id"], existing["verdict"], new_doc, True)
 
+    started = time.perf_counter()
     out = analyze_text(text, doc_type, rubric)
+    duration = round(time.perf_counter() - started, 1)
     analysis_id = db.save_analysis(conn, document_id, str(rubric["version"]), out.model,
-                                   out.verdict, out.summary, out.flags, out.served_model)
+                                   out.verdict, out.summary, out.flags, out.served_model,
+                                   len(out.dropped), duration)
     return Outcome(platform_id, document_id, analysis_id, out.verdict, new_doc, False, out.dropped)

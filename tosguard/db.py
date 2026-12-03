@@ -14,6 +14,11 @@ MIGRATIONS = [
     ALTER TABLE analyses ADD COLUMN served_model TEXT;
     UPDATE analyses SET served_model = model;
     """,
+    # 2: eval metrics survive cache reuse
+    """
+    ALTER TABLE analyses ADD COLUMN dropped_count INTEGER;
+    ALTER TABLE analyses ADD COLUMN duration_s REAL;
+    """,
 ]
 
 
@@ -84,6 +89,10 @@ def add_agreement(conn: sqlite3.Connection, platform_id: int, document_id: int, 
     return cur.lastrowid
 
 
+def latest_document_by_url(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM documents WHERE url = ? ORDER BY id DESC LIMIT 1", (url,)).fetchone()
+
+
 def find_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: str, model: str) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM analyses WHERE document_id = ? AND rubric_version = ? AND model = ? ORDER BY id DESC LIMIT 1",
@@ -92,12 +101,13 @@ def find_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: st
 
 
 def save_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: str, model: str,
-                  verdict: str, summary: str, flags: list[dict], served_model: str | None = None) -> int:
+                  verdict: str, summary: str, flags: list[dict], served_model: str | None = None,
+                  dropped_count: int | None = None, duration_s: float | None = None) -> int:
     with conn:
         cur = conn.execute(
-            "INSERT INTO analyses (document_id, rubric_version, model, served_model, verdict, summary, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (document_id, rubric_version, model, served_model, verdict, summary, now()),
+            "INSERT INTO analyses (document_id, rubric_version, model, served_model, verdict, summary, created_at,"
+            " dropped_count, duration_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (document_id, rubric_version, model, served_model, verdict, summary, now(), dropped_count, duration_s),
         )
         analysis_id = cur.lastrowid
         conn.executemany(
