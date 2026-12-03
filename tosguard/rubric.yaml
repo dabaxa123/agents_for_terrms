@@ -1,0 +1,109 @@
+version: "1"
+flags:
+  - id: RF01
+    title: Sells or shares data for value with third parties
+    severity: high
+    description: >-
+      The company sells personal data, or shares/discloses it to third parties in exchange for
+      money or other valuable consideration (including "sharing" as defined by CCPA/CPRA).
+
+  - id: RF02
+    title: Shares data with advertisers or partners for targeted ads
+    severity: high
+    description: >-
+      Personal data or identifiers are shared with advertisers, ad networks or marketing partners
+      so they can show targeted, personalized or interest-based ads.
+
+  - id: RF03
+    title: Cross-site/cross-device tracking or data broker enrichment
+    severity: high
+    description: >-
+      Tracks users across other websites, apps or devices (pixels, SDKs, device graphs,
+      fingerprinting), or obtains data about users from data brokers or other third parties to
+      combine with or enrich the profile.
+
+  - id: RF04
+    title: Indefinite retention or keeps data after account deletion
+    severity: high
+    description: >-
+      Data is kept indefinitely, "as long as necessary" with no limit, or retained (not merely
+      in short-lived backups or for legal holds) after the user deletes the account.
+
+  - id: RF05
+    title: Forced arbitration or class action waiver
+    severity: high
+    description: >-
+      Disputes must go to binding arbitration instead of court, and/or the user waives the right
+      to join class actions, class arbitration or jury trials.
+
+  - id: RF06
+    title: Perpetual, irrevocable, worldwide license to user content
+    severity: high
+    description: >-
+      The user grants a license to their content that is perpetual or irrevocable (survives
+      deletion or account closure), worldwide, and typically sublicensable or transferable.
+
+  - id: RF07
+    title: Collects sensitive data
+    severity: high
+    description: >-
+      Collects biometric data (face, voice, fingerprints), precise geolocation, health or medical
+      data, or other sensitive categories (sexual orientation, religion, ethnicity, government IDs,
+      financial account data, children's data).
+
+  - id: RF08
+    title: Trains AI on user data without opt-out
+    severity: medium
+    description: >-
+      User content or personal data is used to train or improve AI/machine learning models and
+      no clear way to opt out is described.
+
+  - id: RF09
+    title: Changes terms without notice; continued use means acceptance
+    severity: medium
+    description: >-
+      The company may change the terms or policy at any time without notifying users, or states
+      that continued use after changes counts as acceptance.
+
+  - id: RF10
+    title: No clear deletion/objection process or no privacy contact
+    severity: medium
+    description: >-
+      Absence flag. The document gives no clear way to delete data, access it, or object to
+      processing, or provides no privacy contact (email, address, form or DPO). Flag only if the
+      whole document lacks it.
+
+  - id: RF11
+    title: International transfer without stated safeguards
+    severity: medium
+    description: >-
+      Personal data is transferred to other countries without naming safeguards such as Standard
+      Contractual Clauses, adequacy decisions, the Data Privacy Framework or binding corporate rules.
+
+  - id: RF12
+    title: Termination without reason and loss of paid content or balance
+    severity: medium
+    description: >-
+      The company may suspend or terminate the account at its sole discretion or without reason,
+      and the user loses purchased content, credits, subscriptions or account balance without refund.
+
+  - id: RF13
+    title: Auto-renewal with hard cancellation
+    severity: medium
+    description: >-
+      Subscriptions renew automatically and cancellation is difficult: long notice periods, phone or
+      mail only, non-refundable renewals, or no clear cancellation method.
+
+  - id: RF14
+    title: Disclaims liability for data breaches
+    severity: medium
+    description: >-
+      The company disclaims responsibility for unauthorized access, hacking, data breaches or loss
+      of the user's data, beyond a generic warranty disclaimer.
+
+  - id: RF15
+    title: Vague disclosure to authorities without user notice
+    severity: low
+    description: >-
+      Data may be disclosed to government or law enforcement on broad or vague grounds ("when we
+      believe it is appropriate") with no commitment to notify the user or require legal process.
