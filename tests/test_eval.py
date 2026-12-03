@@ -128,3 +128,19 @@ def test_rejects_free_text_labels(tmp_path, bad):
     labels.write_text(f"policies:\n  - id: x\n    text_file: x.txt\n    expected_flags: {bad}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="expected_flags must be a list"):
         tg_eval.load_labels(labels)
+
+
+def test_no_score_then_cached_only(setup, fake_llm):
+    tmp_path, labels, args = setup
+    tg_eval.main(args + ["--hash"])
+    fake_llm["results"] = [result(("RF01", RF01_QUOTE))]
+
+    assert tg_eval.main(args + ["--models", "m1", "--no-score"]) == 0
+    assert len(fake_llm["calls"]) == 2 and not list(tmp_path.glob("results_*.md"))
+
+    # scoring pass: reads the stored analyses, no LLM calls; m2 was never run -> failures
+    assert tg_eval.main(args + ["--models", "m1,m2", "--cached-only"]) == 0
+    assert len(fake_llm["calls"]) == 2
+    report = next(tmp_path.glob("results_*.md")).read_text(encoding="utf-8")
+    assert "| m1 | 2 | 0 |" in report and "| m2 | 0 | 2 |" in report
+    assert "no cached analysis" in report

@@ -120,22 +120,36 @@ def cmd_hash(labels_path: Path, policies: list[dict]) -> int:
 
 # --- evaluation ---------------------------------------------------------------
 
-def run_model(conn, model: str, policies: list[dict], texts: dict[str, str], force: bool) -> list[Run]:
+def _cached(conn, text: str, model: str):
+    doc = conn.execute("SELECT id FROM documents WHERE sha256 = ?", (db.sha256(text),)).fetchone()
+    version = str(analyzer.load_rubric()["version"])
+    return db.find_analysis(conn, doc["id"], version, model) if doc else None
+
+
+def run_model(conn, model: str, policies: list[dict], texts: dict[str, str], force: bool,
+              cached_only: bool = False) -> list[Run]:
     os.environ["LLM_MODEL"] = model
     runs = []
     for p in policies:
         run = Run(p["id"], model, expected=p["expected"])
         try:
-            out = analyzer.process(conn, p["platform"], p["doc_type"], p["url"], texts[p["id"]], force=force)
+            if cached_only:  # scoring pass: read stored analyses, never call the LLM
+                a = _cached(conn, texts[p["id"]], model)
+                if a is None:
+                    raise LookupError("no cached analysis for this text, rubric and model (--cached-only)")
+                reused = True
+            else:
+                out = analyzer.process(conn, p["platform"], p["doc_type"], p["url"], texts[p["id"]], force=force)
+                a = conn.execute("SELECT * FROM analyses WHERE id = ?", (out.analysis_id,)).fetchone()
+                reused = out.reused_analysis
         except Exception as e:
             run.error = f"{type(e).__name__}: {str(e)[:200]}"
             runs.append(run)
             print(f"  {model} / {p['id']}: FAILED {run.error}", file=sys.stderr)
             continue
-        a = conn.execute("SELECT * FROM analyses WHERE id = ?", (out.analysis_id,)).fetchone()
-        run.verdict, run.cached = a["verdict"], out.reused_analysis
+        run.verdict, run.cached = a["verdict"], reused
         run.dropped, run.duration_s = a["dropped_count"], a["duration_s"]
-        run.flags = {f["flag_id"] for f in db.get_flags(conn, out.analysis_id)}
+        run.flags = {f["flag_id"] for f in db.get_flags(conn, a["id"])}
         runs.append(run)
         print(f"  {model} / {p['id']}: {run.verdict} {sorted(run.flags)}"
               f"{' (cached)' if run.cached else f' in {run.duration_s}s'}", file=sys.stderr)
@@ -237,6 +251,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=EVAL_DIR)
     ap.add_argument("--force", action="store_true", help="re-run the LLM even when a cached analysis exists")
     ap.add_argument("--hash", action="store_true", help="fill empty text_sha256 values in labels.yaml")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--no-score", action="store_true", help="run/cache analyses only; write no report")
+    mode.add_argument("--cached-only", action="store_true",
+                      help="score stored analyses only; never call the LLM (missing ones count as failures)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
@@ -258,13 +276,18 @@ def main(argv: list[str] | None = None) -> int:
     runs: list[Run] = []
     try:
         for m in models:
-            runs += run_model(conn, m, policies, texts, args.force)
+            runs += run_model(conn, m, policies, texts, args.force, args.cached_only)
     finally:
         conn.close()
         if original_model is None:
             os.environ.pop("LLM_MODEL", None)
         else:
             os.environ["LLM_MODEL"] = original_model
+
+    if args.no_score:
+        failed = [r for r in runs if r.error]
+        print(f"{len(runs) - len(failed)}/{len(runs)} analyses stored in {args.db}; not scored (--no-score)")
+        return 1 if failed else 0
 
     report = render(models, policies, texts, runs, str(analyzer.load_rubric()["version"]))
     print(report)
