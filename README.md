@@ -41,6 +41,11 @@ python -m tosguard.eval --models m1,m2
 ```
 
 Cached analyses (same text, rubric and model) are reused; `--force` re-runs the LLM.
+`--no-score` only runs and caches analyses; `--cached-only` scores stored analyses and never calls the LLM.
+
+Labeling: `python -m tosguard.review` writes `eval/review/<platform>.md` from the cached analyses: every flag a
+model raised (quotes trimmed to 2 sentences, which models found it, a `[ ] confirmed` box) and the flags nobody
+raised, with search keywords. Confirmed ids go into `expected_flags` in `labels.yaml`.
 Analyses are stored in `eval/eval.db` (gitignored); reports go to `eval/results_<date>.md` (committed).
 
 ## Raw LLM logs
