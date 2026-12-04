@@ -1,4 +1,4 @@
-# Ground truth for `python -m tosguard.eval`, using rubric v2 flag ids (RF01-RF15).
+# Ground truth for `python -m tosguard.eval`, using rubric v4 flag ids (RF01-RF15, RF07 split into RF07a/RF07b).
 # expected_flags left empty (null) = not labeled yet: the policy is still analyzed but excluded
 # from precision/recall. Write [] for "labeled, no red flags".
 # Inputs are frozen: the eval reads text_file only (relative to this file, gitignored) and refuses
@@ -22,7 +22,7 @@ policies:
     # RF02: sends personal information to trusted third parties and affiliates
     # RF04: does not delete data
     # RF07b: collects biometric data (was RF07 in v3; re-check RF07a vs RF07b on the review sheet)
-    expected_flags: [RF02, RF04, RF07b]
+    expected_flags: [RF02,RF03, RF04, RF07b,RF08,RF11]
 
   - id: reddit
     platform: Reddit
@@ -30,7 +30,7 @@ policies:
     url: https://www.reddit.com/policies/privacy-policy
     text_file: texts/reddit.txt  # JS-rendered page: paste the text manually
     text_sha256: f3f9ac176548e133b038150cdbdefb1590f4083814c701d68215bd2fc5798df6
-    expected_flags: [RF07b]  # was RF07 in v3 ("collects biometric data"); re-check on the review sheet
+    expected_flags: [RF02,RF03,RF04,RF07b]  # was RF07 in v3 ("collects biometric data"); re-check on the review sheet
 
   - id: duolingo
     platform: Duolingo
@@ -38,7 +38,7 @@ policies:
     url: https://www.duolingo.com/privacy
     text_file: texts/duolingo.txt  # JS-rendered page: paste the text manually
     text_sha256: fe84ad4aff263b09e91c2ced0631a448d6d8507fcd2c8b99e7784658f2a4b909
-    expected_flags: [RF02]  # shares personal data for advertising purposes
+    expected_flags: [RF02,RF03,RF04,RF08]  # shares personal data for advertising purposes
 
   - id: liberty-bank
     platform: Liberty Bank
