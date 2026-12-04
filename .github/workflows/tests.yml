@@ -19,3 +19,11 @@ jobs:
       - run: pip install -r requirements.txt
       # pytest.ini excludes live tests (-m "not live"); no secrets are needed
       - run: pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # each run step fails the job (and the workflow) on a non-zero exit
+      - run: docker build -t tosguard .
+      - run: docker run --rm tosguard --help
