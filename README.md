@@ -1,5 +1,7 @@
 # ToS Guard
 
+[![tests](https://github.com/dabaxa123/agents_for_terrms/actions/workflows/tests.yml/badge.svg)](https://github.com/dabaxa123/agents_for_terrms/actions/workflows/tests.yml)
+
 Fetches a Terms of Service / privacy policy, stores a snapshot in SQLite, asks an LLM to flag
 red flags from `tosguard/rubric.yaml`, verifies every quote against the text, and computes a verdict
 from a score over distinct flag ids (high 3, medium 1, low 0.5): `ok` below 3, `caution` 3 to 5.5,
@@ -27,6 +29,24 @@ python -m tosguard.cli history Mozilla
 
 Re-analyzing unchanged text with the same rubric and model reuses the stored result; add `--force` to call the LLM again.
 The database defaults to `tosguard.db` (override with `--db` or `TOSGUARD_DB`).
+
+## Run with Docker
+
+The image runs `python -m tosguard.cli` as a non-root user. The database and raw LLM logs live in the `/data`
+volume (`TOSGUARD_DB=/data/tosguard.db`, `TOSGUARD_LOG_DIR=/data/logs/llm`). `.env` is never copied into the
+image: pass it at run time with `--env-file`. Docker reads values literally, so do not quote them in `.env`.
+
+```powershell
+docker build -t tosguard .
+
+# named volume
+docker run --rm --env-file .env -v tosguard-data:/data tosguard analyze https://www.mozilla.org/en-US/privacy/firefox/ --platform Mozilla --type privacy
+docker run --rm -v tosguard-data:/data tosguard show Mozilla
+docker run --rm -v tosguard-data:/data tosguard history Mozilla
+
+# or a host folder, e.g. to reuse an existing database copied to data/tosguard.db
+docker run --rm -v "${PWD}/data:/data" tosguard show Mozilla
+```
 
 ## Evaluation
 
