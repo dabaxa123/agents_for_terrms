@@ -23,6 +23,10 @@ MIGRATIONS = [
     """
     ALTER TABLE analyses ADD COLUMN score REAL;
     """,
+    # 4: stability runs (eval --runs N) store their index 1..N; NULL = ordinary analysis
+    """
+    ALTER TABLE analyses ADD COLUMN run_index INTEGER;
+    """,
 ]
 
 
@@ -99,7 +103,9 @@ def latest_document_by_url(conn: sqlite3.Connection, url: str) -> sqlite3.Row | 
 
 def find_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: str, model: str) -> sqlite3.Row | None:
     return conn.execute(
-        "SELECT * FROM analyses WHERE document_id = ? AND rubric_version = ? AND model = ? ORDER BY id DESC LIMIT 1",
+        # stability runs are never reused as the cached analysis
+        "SELECT * FROM analyses WHERE document_id = ? AND rubric_version = ? AND model = ? AND run_index IS NULL"
+        " ORDER BY id DESC LIMIT 1",
         (document_id, rubric_version, model),
     ).fetchone()
 
@@ -107,13 +113,13 @@ def find_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: st
 def save_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: str, model: str,
                   verdict: str, summary: str, flags: list[dict], served_model: str | None = None,
                   dropped_count: int | None = None, duration_s: float | None = None,
-                  score: float | None = None) -> int:
+                  score: float | None = None, run_index: int | None = None) -> int:
     with conn:
         cur = conn.execute(
             "INSERT INTO analyses (document_id, rubric_version, model, served_model, verdict, summary, created_at,"
-            " dropped_count, duration_s, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " dropped_count, duration_s, score, run_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (document_id, rubric_version, model, served_model, verdict, summary, now(), dropped_count, duration_s,
-             score),
+             score, run_index),
         )
         analysis_id = cur.lastrowid
         conn.executemany(

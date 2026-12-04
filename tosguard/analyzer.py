@@ -221,7 +221,8 @@ def analyze_text(text: str, doc_type: str, rubric: dict | None = None) -> Analys
 
 
 def process(conn: sqlite3.Connection, platform: str, doc_type: str, url: str, text: str,
-            agreed: bool = False, force: bool = False, domain: str | None = None) -> Outcome:
+            agreed: bool = False, force: bool = False, domain: str | None = None,
+            run_index: int | None = None) -> Outcome:
     platform_id = db.get_or_create_platform(conn, platform, domain or fetcher.domain_of(url))
     document_id, new_doc = db.upsert_document(conn, platform_id, doc_type, url, text)
     if agreed:
@@ -229,7 +230,8 @@ def process(conn: sqlite3.Connection, platform: str, doc_type: str, url: str, te
 
     rubric = load_rubric()
     # unchanged text + same rubric + same model: reuse the stored analysis (saves API calls)
-    existing = None if (force or new_doc) else db.find_analysis(conn, document_id, str(rubric["version"]), llm.model_name())
+    # a stability run (run_index set) always calls the LLM
+    existing = None if (force or new_doc or run_index is not None) else db.find_analysis(conn, document_id, str(rubric["version"]), llm.model_name())
     if existing:
         return Outcome(platform_id, document_id, existing["id"], existing["verdict"], new_doc, True)
 
@@ -239,5 +241,5 @@ def process(conn: sqlite3.Connection, platform: str, doc_type: str, url: str, te
     duration = round(time.perf_counter() - started, 1)
     analysis_id = db.save_analysis(conn, document_id, str(rubric["version"]), out.model,
                                    out.verdict, out.summary, out.flags, out.served_model,
-                                   len(out.dropped), duration, out.score)
+                                   len(out.dropped), duration, out.score, run_index)
     return Outcome(platform_id, document_id, analysis_id, out.verdict, new_doc, False, out.dropped)

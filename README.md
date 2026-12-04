@@ -42,6 +42,9 @@ python -m tosguard.eval --models m1,m2
 
 Cached analyses (same text, rubric and model) are reused; `--force` re-runs the LLM.
 `--no-score` only runs and caches analyses; `--cached-only` scores stored analyses and never calls the LLM.
+`--runs N` (N > 1) is a stability check: N fresh LLM calls per policy, each stored with its `run_index`
+(never reused as the cache), reported in `eval/stability_<date>.md` as flags seen in N/N, k/N runs and
+whether the verdict changed.
 
 Labeling: `python -m tosguard.review` writes `eval/review/<platform>.md` from the cached analyses: every flag a
 model raised (quotes trimmed to 2 sentences, which models found it, a `[ ] confirmed` box) and the flags nobody

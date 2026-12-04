@@ -35,6 +35,7 @@ class Run:
     error: str | None = None
     score: float | None = None
     quotes: dict[str, list[str]] = field(default_factory=dict)  # flag_id -> stored quotes
+    run_index: int | None = None  # 1..N for --runs N
 
     @property
     def fp(self) -> set[str]:
@@ -130,11 +131,13 @@ def _cached(conn, text: str, model: str):
 
 
 def run_model(conn, model: str, policies: list[dict], texts: dict[str, str], force: bool,
-              cached_only: bool = False) -> list[Run]:
+              cached_only: bool = False, n_runs: int = 1) -> list[Run]:
     os.environ["LLM_MODEL"] = model
     runs = []
-    for p in policies:
-        run = Run(p["id"], model, expected=p["expected"])
+    # with n_runs > 1 every (policy, run) is a fresh LLM call stored with its run_index
+    jobs = [(p, None) for p in policies] if n_runs == 1 else [(p, i) for p in policies for i in range(1, n_runs + 1)]
+    for p, run_index in jobs:
+        run = Run(p["id"], model, expected=p["expected"], run_index=run_index)
         try:
             if cached_only:  # scoring pass: read stored analyses, never call the LLM
                 a = _cached(conn, texts[p["id"]], model)
@@ -142,13 +145,14 @@ def run_model(conn, model: str, policies: list[dict], texts: dict[str, str], for
                     raise LookupError("no cached analysis for this text, rubric and model (--cached-only)")
                 reused = True
             else:
-                out = analyzer.process(conn, p["platform"], p["doc_type"], p["url"], texts[p["id"]], force=force)
+                out = analyzer.process(conn, p["platform"], p["doc_type"], p["url"], texts[p["id"]], force=force,
+                                       run_index=run_index)
                 a = conn.execute("SELECT * FROM analyses WHERE id = ?", (out.analysis_id,)).fetchone()
                 reused = out.reused_analysis
         except Exception as e:
             run.error = f"{type(e).__name__}: {str(e)[:200]}"
             runs.append(run)
-            print(f"  {model} / {p['id']}: FAILED {run.error}", file=sys.stderr)
+            print(f"  {model} / {p['id']}{_run_tag(run)}: FAILED {run.error}", file=sys.stderr)
             continue
         run.verdict, run.cached = a["verdict"], reused
         run.dropped, run.duration_s = a["dropped_count"], a["duration_s"]
@@ -157,9 +161,13 @@ def run_model(conn, model: str, policies: list[dict], texts: dict[str, str], for
             run.quotes.setdefault(f["flag_id"], []).append(f["quote"])
         run.flags = set(run.quotes)
         runs.append(run)
-        print(f"  {model} / {p['id']}: {run.verdict} {sorted(run.flags)}"
+        print(f"  {model} / {p['id']}{_run_tag(run)}: {run.verdict} {sorted(run.flags)}"
               f"{' (cached)' if run.cached else f' in {run.duration_s}s'}", file=sys.stderr)
     return runs
+
+
+def _run_tag(run: Run) -> str:
+    return f" run {run.run_index}" if run.run_index else ""
 
 
 def summarize(runs: list[Run]) -> dict:
@@ -258,8 +266,37 @@ def render(models: list[str], policies: list[dict], texts: dict[str, str], runs:
     return "\n".join(lines) + "\n"
 
 
-def results_path(out_dir: Path) -> Path:
-    stem = f"results_{datetime.now(timezone.utc):%Y-%m-%d}"
+def render_stability(models: list[str], policies: list[dict], runs: list[Run], n: int, rubric_version: str) -> str:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    lines = [f"# ToS Guard stability, {now}", "",
+             f"Rubric v{rubric_version}. {n} independent runs per policy (no cache). "
+             f"A flag in k/{n} means it was raised in k of the {n} runs.", ""]
+    for m in models:
+        lines += [f"## {m}", "",
+                  f"| Policy | Verdicts | Scores | Verdict changed | {n}/{n} | Fewer runs | Failed runs | Time (s) |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for p in policies:
+            rs = [r for r in runs if r.model == m and r.policy == p["id"]]
+            ok = [r for r in rs if not r.error]
+            counts = Counter(f for r in ok for f in r.flags)
+            always = " ".join(sorted(f for f, k in counts.items() if k == len(ok))) or "-"
+            partial = " ".join(f"{f} ({k}/{len(ok)})" for f, k in sorted(counts.items(), key=lambda x: (-x[1], x[0]))
+                               if k < len(ok)) or "-"
+            verdicts = " / ".join(r.verdict or "FAILED" for r in rs)
+            scores = " / ".join("-" if r.score is None else f"{r.score:g}" for r in rs)
+            changed = "yes" if len({r.verdict for r in ok}) > 1 else "no"
+            times = " / ".join(f"{r.duration_s:g}" for r in ok if r.duration_s is not None) or "-"
+            lines.append(f"| {p['id']} | {verdicts} | {scores} | {changed} | {always} | {partial} "
+                         f"| {len(rs) - len(ok)} | {times} |")
+        lines.append("")
+    failures = [r for r in runs if r.error]
+    if failures:
+        lines += ["## Failures", ""] + [f"- {r.model} / {r.policy} run {r.run_index}: {r.error}" for r in failures]
+    return "\n".join(lines) + "\n"
+
+
+def results_path(out_dir: Path, prefix: str = "results") -> Path:
+    stem = f"{prefix}_{datetime.now(timezone.utc):%Y-%m-%d}"
     path, n = out_dir / f"{stem}.md", 2
     while path.exists():  # never overwrite earlier evidence
         path, n = out_dir / f"{stem}_{n}.md", n + 1
@@ -281,7 +318,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--no-score", action="store_true", help="run/cache analyses only; write no report")
     mode.add_argument("--cached-only", action="store_true",
                       help="score stored analyses only; never call the LLM (missing ones count as failures)")
+    ap.add_argument("--runs", type=int, default=1,
+                    help="stability check: N independent runs per policy, no cache reuse; writes stability_<date>.md")
     args = ap.parse_args(argv)
+    if args.runs < 1:
+        ap.error("--runs must be >= 1")
+    if args.runs > 1 and (args.cached_only or args.no_score):
+        ap.error("--runs N > 1 cannot be combined with --cached-only or --no-score")
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
     policies = load_labels(args.labels)
@@ -302,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     runs: list[Run] = []
     try:
         for m in models:
-            runs += run_model(conn, m, policies, texts, args.force, args.cached_only)
+            runs += run_model(conn, m, policies, texts, args.force, args.cached_only, args.runs)
     finally:
         conn.close()
         if original_model is None:
@@ -314,6 +357,15 @@ def main(argv: list[str] | None = None) -> int:
         failed = [r for r in runs if r.error]
         print(f"{len(runs) - len(failed)}/{len(runs)} analyses stored in {args.db}; not scored (--no-score)")
         return 1 if failed else 0
+
+    if args.runs > 1:
+        report = render_stability(models, policies, runs, args.runs, str(analyzer.load_rubric()["version"]))
+        print(report)
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        path = results_path(args.out_dir, "stability")
+        path.write_text(report, encoding="utf-8")
+        print(f"saved {path}")
+        return 0
 
     labels_sha = db.sha256(args.labels.read_text(encoding="utf-8"))
     report = render(models, policies, texts, runs, str(analyzer.load_rubric()["version"]), labels_sha)

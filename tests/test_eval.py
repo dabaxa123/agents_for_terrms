@@ -148,3 +148,38 @@ def test_no_score_then_cached_only(setup, fake_llm):
     report = next(tmp_path.glob("results_*.md")).read_text(encoding="utf-8")
     assert "| m1 | 2 | 0 |" in report and "| m2 | 0 | 2 |" in report
     assert "no cached analysis" in report
+
+
+def test_stability_runs(setup, fake_llm):
+    tmp_path, labels, args = setup
+    tg_eval.main(args + ["--hash"])
+    # warm the normal cache first: stability runs must neither reuse it nor replace it
+    fake_llm["results"] = [result(("RF09", RF09_QUOTE))]
+    tg_eval.main(args + ["--models", "m1", "--no-score"])
+    assert len(fake_llm["calls"]) == 2
+
+    # labeled policy: RF01 in 3/3 runs, RF05 in 2/3; unlabeled policy: RF09 every run
+    fake_llm["results"] = [result(("RF01", RF01_QUOTE), ("RF05", RF05_QUOTE)),
+                           result(("RF01", RF01_QUOTE)),
+                           result(("RF01", RF01_QUOTE), ("RF05", RF05_QUOTE)),
+                           result(("RF09", RF09_QUOTE))]
+    assert tg_eval.main(args + ["--models", "m1", "--runs", "3"]) == 0
+    assert len(fake_llm["calls"]) == 2 + 6
+
+    report = next(tmp_path.glob("stability_*.md")).read_text(encoding="utf-8")
+    assert "| labeled | review / caution / review | 6 / 3 / 6 | yes | RF01 | RF05 (2/3) | 0 |" in report
+    assert "| unlabeled | ok / ok / ok | 1 / 1 / 1 | no | RF09 | - | 0 |" in report
+
+    conn = db.connect(tmp_path / "e.db")
+    idx = [r[0] for r in conn.execute("SELECT run_index FROM analyses ORDER BY id")]
+    assert idx == [None, None, 1, 2, 3, 1, 2, 3]
+    conn.close()
+    # cached-only still scores the ordinary analyses, not the last stability run
+    assert tg_eval.main(args + ["--models", "m1", "--cached-only"]) == 0
+    assert "| labeled | RF01 RF05 RF12 | m1 | ok | 1 | RF09 |" in next(tmp_path.glob("results_*.md")).read_text(encoding="utf-8")
+
+
+def test_runs_rejects_cached_only(setup):
+    tmp_path, labels, args = setup
+    with pytest.raises(SystemExit):
+        tg_eval.main(args + ["--runs", "3", "--cached-only"])
