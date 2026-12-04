@@ -1,0 +1,15 @@
+# secrets: passed at run time with --env-file, never baked into the image
+.env
+**/.env
+
+# local data and logs
+**/*.db
+logs
+eval/texts
+
+# environments, VCS, caches
+.venv
+.git
+.idea
+.pytest_cache
+**/__pycache__
