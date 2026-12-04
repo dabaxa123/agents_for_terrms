@@ -1,6 +1,6 @@
 # Mozilla: labeling sheet
 
-Policy id `mozilla-firefox` in eval/labels.yaml, privacy, 35,829 chars, sha256 c75915689db1. Rubric v3.
+Policy id `mozilla-firefox` in eval/labels.yaml, privacy, 35,829 chars, sha256 c75915689db1. Rubric v4.
 
 Tick `[x] confirmed` only if the quote really meets the rubric definition, then copy the confirmed ids into `expected_flags` for `mozilla-firefox`. Use `[]` if nothing applies.
 
@@ -8,16 +8,15 @@ Tick `[x] confirmed` only if the quote really meets the rubric definition, then 
 |---|---|---|---|---|
 | nemotron-3.5-super-vl-120b-a12b | ok | 0 | 0 | 0 |
 | nemotron-3-ultra-550b-a55b | caution | 3 | 1 | 0 |
-| step-5-preview | ok | 0 | 0 | 0 |
 
 ## Raised by at least one model
 
 ### RF02 [high] Shares data with advertisers or partners for targeted ads
 
 - [ ] confirmed
-- raised by: nemotron-3-ultra-550b-a55b (1/3)
+- raised by: nemotron-3-ultra-550b-a55b (1/2)
 
-> We also work with advertising providers to deliver relevant sponsored content using programmatic technologies. To support this, we may share limited, non-identifying information — such as device type, IP-derived location information, and category of content viewed — to help determine which ads to display.
+> To support this, we may share limited, non-identifying information — such as device type, IP-derived location information, and category of content viewed — to help determine which ads to display.
 
   found by: nemotron-3-ultra-550b-a55b
 
@@ -28,7 +27,8 @@ Tick `[x] confirmed` only if the quote really meets the rubric definition, then 
 - [ ] present in text: RF04 [high] Indefinite retention or keeps data after account deletion. Search: `retain`, `retention`, `as long as necessary`, `after you delete`, `backup`
 - [ ] present in text: RF05 [high] Forced arbitration or class action waiver. Search: `arbitration`, `class action`, `jury`, `waive`
 - [ ] present in text: RF06 [high] Perpetual, irrevocable, worldwide license to user content. Search: `license`, `perpetual`, `irrevocable`, `sublicens`, `royalty-free`
-- [ ] present in text: RF07 [high] The company itself collects sensitive data. Search: `biometric`, `precise location`, `health`, `government ID`, `children`
+- [ ] present in text: RF07a [low] Sensitive data only for authentication, security or fraud prevention, with explicit consent. Search: `biometric`, `verification`, `fraud`, `explicit consent`, `authenticat`
+- [ ] present in text: RF07b [high] Sensitive data for other purposes, without explicit consent, or with no stated purpose. Search: `biometric`, `precise location`, `health`, `government ID`, `children`
 - [ ] present in text: RF08 [medium] Trains AI on user data without opt-out. Search: `train`, `machine learning`, `artificial intelligence`, `model`, `opt out`
 - [ ] present in text: RF09 [medium] Changes terms without notice; continued use means acceptance. Search: `changes to this`, `continued use`, `update this policy`, `notify you`, `revised`
 - [ ] present in text: RF10 [medium] No clear deletion/objection process or no privacy contact. Search: `delete your`, `access your`, `object`, `privacy@`, `data protection officer`
