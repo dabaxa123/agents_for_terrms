@@ -15,10 +15,10 @@ from tosguard import analyzer, db, llm
 ROOT = Path(__file__).resolve().parent.parent
 EVAL_DIR = ROOT / "eval"
 # kimi-k3.1-pro dropped: 0/5 runs on 2026-12-03 (NIM 503/429/timeouts)
+# step-5-preview dropped: TikTok timed out at 2x240s twice, 1111s with LLM_TIMEOUT=600 (rubric v2/v3 analyses kept in eval.db)
 CANDIDATES = [
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "nvidia/nemotron-3-ultra-550b-a55b",
-    "stepfun-ai/step-5-preview",
 ]
 
 
