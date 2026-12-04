@@ -31,3 +31,24 @@ def test_import_eval_copies_current_analyses_once(tmp_path, monkeypatch):
     assert [(f["flag_id"], f["quote"]) for f in db.get_flags(conn, analyses[0]["id"])] == [("RF02", "q1"),
                                                                                           ("RF13", "q2")]
     conn.close()
+
+
+def test_show_groups_flags_by_severity_with_limit(tmp_path, capsys):
+    path = tmp_path / "main.db"
+    conn = db.connect(path)
+    long_quote = "We sell your data. " * 20  # 380 chars
+    _seed(conn, "Acme", "acme text", "m1", "4",
+          [("RF13", "low", "low quote"), ("RF09", "medium", "medium quote"),
+           ("RF01", "high", long_quote), ("RF02", "high", "second high quote")])
+    conn.close()
+
+    assert cli.main(["--db", str(path), "show", "Acme", "--limit", "1"]) == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+
+    assert lines[0].startswith("Acme privacy: REVIEW  score 7")
+    assert out.index("HIGH (2)") < out.index("MEDIUM (1)") < out.index("LOW (1)")
+    assert "RF01" in out and "second high quote" not in out  # limit 1 per severity
+    assert "… 1 more high (--limit 0 shows all)" in out
+    shown_quote = out[out.index('"We sell'):out.index("…\"") + 2]
+    assert len(" ".join(shown_quote.split())) <= 203  # ~200 chars + quote marks and "…"

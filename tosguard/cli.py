@@ -13,7 +13,9 @@ EVAL_DB = Path(__file__).resolve().parent.parent / "eval" / "eval.db"
 
 
 def _wrap(text: str, indent: str) -> str:
-    return textwrap.fill(" ".join(text.split()), width=100, initial_indent=indent, subsequent_indent=indent)
+    # continuation lines align under the text, so a prefix like "-> " appears once
+    return textwrap.fill(" ".join(text.split()), width=100, initial_indent=indent,
+                         subsequent_indent=" " * len(indent))
 
 
 def cmd_analyze(args, conn) -> int:
@@ -39,28 +41,67 @@ def cmd_analyze(args, conn) -> int:
         print("agreement recorded (source=manual)")
     print(f"verdict: {out.verdict.upper()}")
     platform = conn.execute("SELECT * FROM platforms WHERE id = ?", (out.platform_id,)).fetchone()
+    print()
     _print_latest(conn, platform)
     return 0
 
 
-def _print_latest(conn, platform) -> None:
-    print(f"\n{platform['name']} ({platform['domain']})")
+SEVERITY_ORDER = ("high", "medium", "low")
+QUOTE_CHARS = 200
+
+
+def _cut(text: str, limit: int = QUOTE_CHARS) -> str:
+    # one line, cut at a word boundary, "…" when shortened
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[:limit]
+    if " " in cut[limit // 2:]:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:") + "…"
+
+
+def _group_by_severity(flags: list) -> list[tuple[str, list]]:
+    # high, medium, low first; any other severity (old rubrics) after, in name order
+    groups: dict[str, list] = {}
+    for f in flags:
+        groups.setdefault(f["severity"], []).append(f)
+    order = [s for s in SEVERITY_ORDER if s in groups] + sorted(set(groups) - set(SEVERITY_ORDER))
+    return [(s, groups[s]) for s in order]
+
+
+def _print_latest(conn, platform, limit: int = 5) -> None:
     rows = db.latest_analyses(conn, platform["id"])
     if not rows:
-        print("  no analyses yet")
-    for a in rows:
-        print(f"\n[{a['doc_type']}] {a['url']}")
+        print(f"{platform['name']} ({platform['domain']}): no analyses yet")
+        return
+    titles = {f["id"]: f["title"] for f in analyzer.load_rubric()["flags"]}
+    for n, a in enumerate(rows):
+        flags = db.get_flags(conn, a["id"])
+        groups = _group_by_severity(flags)
+        score = f"  score {a['score']:g}" if a["score"] is not None else ""
+        counts = ", ".join(f"{len(fs)} {sev}" for sev, fs in groups)
+        if n:
+            print()
+        print(f"{platform['name']} {a['doc_type']}: {a['verdict'].upper()}{score}"
+              f"  ({len(flags)} flag{'' if len(flags) == 1 else 's'}{': ' + counts if counts else ''})")
         served = f" (served as {a['served_model']})" if a["served_model"] and a["served_model"] != a["model"] else ""
-        print(f"  fetched {a['fetched_at']}  sha {a['sha256'][:12]}  analyzed {a['created_at']}"
-              f"  rubric v{a['rubric_version']}  model {a['model']}{served}")
-        score = f"  (score {a['score']:g})" if a["score"] is not None else ""
-        print(f"  VERDICT: {a['verdict'].upper()}{score}")
+        print(f"  {a['url']}")
+        print(f"  rubric v{a['rubric_version']}  analyzed {a['created_at'][:10]}  sha {a['sha256'][:12]}")
+        print(f"  model {a['model']}{served}")
         if a["summary"]:
             print(_wrap(a["summary"], "  "))
-        for f in db.get_flags(conn, a["id"]):
-            print(f"\n  {f['flag_id']} [{f['severity']}]")
-            print(_wrap(f'"{f["quote"]}"' if f["quote"] else "(absence flag, no quote)", "    "))
-            print(_wrap(f["explanation"] or "", "    -> "))
+        for sev, fs in groups:
+            print(f"\n  {sev.upper()} ({len(fs)})")
+            shown = fs if limit == 0 else fs[:limit]
+            for f in shown:
+                title = titles.get(f["flag_id"], "")
+                print(f"    {f['flag_id']}  {title}".rstrip())
+                print(_wrap(f'"{_cut(f["quote"])}"' if f["quote"] else "(absence flag, no quote)", "      "))
+                if f["explanation"]:
+                    print(_wrap(f["explanation"], "      -> "))
+            if len(fs) > len(shown):
+                print(f"    … {len(fs) - len(shown)} more {sev} (--limit 0 shows all)")
 
 
 def cmd_show(args, conn) -> int:
@@ -68,7 +109,7 @@ def cmd_show(args, conn) -> int:
     if not platform:
         print(f"unknown platform: {args.platform}", file=sys.stderr)
         return 1
-    _print_latest(conn, platform)
+    _print_latest(conn, platform, args.limit)
     return 0
 
 
@@ -82,6 +123,13 @@ def cmd_history(args, conn) -> int:
         print(f"  {r['fetched_at']}  {r['doc_type']:<7}  {r['sha256'][:12]}  {r['chars']:>8,} chars"
               f"  {(r['verdict'] or '-'):<7}  {r['url']}")
     return 0
+
+
+def _non_negative(value: str) -> int:
+    n = int(value)
+    if n < 0:
+        raise argparse.ArgumentTypeError("must be >= 0")
+    return n
 
 
 def cmd_import_eval(args, conn) -> int:
@@ -125,9 +173,13 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--force", action="store_true", help="re-run the LLM even if this text was analyzed")
     a.add_argument("--domain", help="override the platform domain taken from the URL")
 
-    for name, help_ in (("show", "latest verdict and flags"), ("history", "stored document versions")):
-        s = sub.add_parser(name, help=help_)
-        s.add_argument("platform", help="platform name or domain")
+    s = sub.add_parser("show", help="latest verdict and flags")
+    s.add_argument("platform", help="platform name or domain")
+    s.add_argument("--limit", type=_non_negative, default=5, metavar="N",
+                   help="flags shown per severity (default 5, 0 = all)")
+
+    h = sub.add_parser("history", help="stored document versions")
+    h.add_argument("platform", help="platform name or domain")
 
     i = sub.add_parser("import-eval", help="copy cached analyses for the current rubric and model from eval/eval.db")
     i.add_argument("--from", dest="source", default=str(EVAL_DB), help="source database (default: eval/eval.db)")
