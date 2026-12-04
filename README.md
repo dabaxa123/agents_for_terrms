@@ -71,6 +71,22 @@ model raised (quotes trimmed to 2 sentences, which models found it, a `[ ] confi
 raised, with search keywords. Confirmed ids go into `expected_flags` in `labels.yaml`.
 Analyses are stored in `eval/eval.db` (gitignored); reports go to `eval/results_<date>.md` (committed).
 
+## Rubric v5 notes
+
+Planned, not implemented.
+
+- **Payment card data exclusion for own-payment processing.** Card or bank account numbers that the company
+  (or its payment processor) handles only to charge the user for the company's own service are not sensitive
+  data for RF07a/RF07b. Flag them only when used for another purpose (ads, profiling, sharing for value) or
+  kept after the payment purpose ends. Reason: in v4 TikTok RF07b was raised on "payment card information"
+  for purchases, which would make every paid service a high flag.
+- **Legal-basis field per flag.** Each flag gets a `legal_basis`: `consent`, `contract`, `legal_obligation`,
+  `legitimate_interest`, `vital_interest`, `public_task` or `not_stated`, with its own verbatim quote validated
+  like the flag quote (no quote means `not_stated`). Reason: RF07a vs RF07b turns on explicit consent, and
+  Liberty Bank's "unless the law permits us to process this type of Data without your consent" is a legal
+  obligation the current rubric cannot express. Needs: Pydantic `Flag` field, a `flags` column (migration),
+  a column in the review sheets, and a decision whether `legal_obligation` may qualify for RF07a.
+
 ## Raw LLM logs
 
 Every LLM response (CLI and eval) is saved before parsing to `logs/llm/<timestamp>_<model>_<platform>.json`
