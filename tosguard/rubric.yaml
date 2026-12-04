@@ -1,4 +1,4 @@
-version: "3"
+version: "4"
 
 # Verdict = score over distinct flag ids (a flag quoted twice counts once).
 # ok: score < caution; caution: caution <= score < review; review: score >= review
@@ -51,16 +51,34 @@ flags:
       The user grants a license to their content that is perpetual or irrevocable (survives
       deletion or account closure), worldwide, and typically sublicensable or transferable.
 
-  - id: RF07
-    title: The company itself collects sensitive data
+  # RF07a/RF07b share one definition of sensitive data: exactly biometric data, precise geolocation,
+  # health data, government ID numbers, financial account numbers, children's data, sexual orientation,
+  # religious beliefs, political opinions. Other personal data (name, email, date of birth, approximate
+  # location) is not sensitive here.
+  - id: RF07a
+    title: Sensitive data only for authentication, security or fraud prevention, with explicit consent
+    severity: low
+    description: >-
+      The company itself collects (receives or stores on its servers) sensitive data, meaning exactly:
+      biometric data, precise geolocation, health data, government ID numbers, financial account
+      numbers, children's data, sexual orientation, religious beliefs, political opinions. Flag RF07a
+      only when the text says this data is used ONLY for authentication, security or fraud prevention
+      AND states that the user gives explicit consent. Otherwise use RF07b. Do not flag data processed
+      only on the user's device (e.g. biometrics checked only on the device), or only passed to a
+      third-party website the user chooses, without the company receiving it.
+
+  - id: RF07b
+    title: Sensitive data for other purposes, without explicit consent, or with no stated purpose
     severity: high
     description: >-
-      The company itself collects (receives or stores on its servers) sensitive data. Sensitive data
-      means exactly: biometric data, precise geolocation, health data, government ID numbers,
-      financial account numbers, children's data, sexual orientation, religious beliefs, political
-      opinions. Other personal data (name, email, date of birth, approximate location) is not
-      sensitive here. Do not flag data that is processed only on the user's device, or only passed
-      to a third-party website the user chooses, without the company receiving it.
+      The company itself collects (receives or stores on its servers) sensitive data, meaning exactly:
+      biometric data, precise geolocation, health data, government ID numbers, financial account
+      numbers, children's data, sexual orientation, religious beliefs, political opinions; and the
+      text uses it for any purpose other than authentication, security or fraud prevention, OR does
+      not state explicit consent, OR states no purpose. Other personal data (name, email, date of
+      birth, approximate location) is not sensitive here. Do not flag data processed only on the
+      user's device (e.g. biometrics checked only on the device), or only passed to a third-party
+      website the user chooses, without the company receiving it.
 
   - id: RF08
     title: Trains AI on user data without opt-out

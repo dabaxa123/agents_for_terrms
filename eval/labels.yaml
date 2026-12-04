@@ -21,8 +21,8 @@ policies:
     text_sha256: c646cefff5cdf4ba310da6e4f43cb67d697c7c098a6d4d890cdedec39595473a
     # RF02: sends personal information to trusted third parties and affiliates
     # RF04: does not delete data
-    # RF07: collects biometric data
-    expected_flags: [RF02, RF04, RF07]
+    # RF07b: collects biometric data (was RF07 in v3; re-check RF07a vs RF07b on the review sheet)
+    expected_flags: [RF02, RF04, RF07b]
 
   - id: reddit
     platform: Reddit
@@ -30,7 +30,7 @@ policies:
     url: https://www.reddit.com/policies/privacy-policy
     text_file: texts/reddit.txt  # JS-rendered page: paste the text manually
     text_sha256: f3f9ac176548e133b038150cdbdefb1590f4083814c701d68215bd2fc5798df6
-    expected_flags: [RF07]  # collects biometric data
+    expected_flags: [RF07b]  # was RF07 in v3 ("collects biometric data"); re-check on the review sheet
 
   - id: duolingo
     platform: Duolingo

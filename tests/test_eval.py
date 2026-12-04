@@ -122,7 +122,7 @@ def test_eval_failure_recorded(setup, monkeypatch):
     assert "TimeoutError: slow" in report
 
 
-@pytest.mark.parametrize("bad", ["none", "RF02 reason- shares data", "[RF02, shares data]"])
+@pytest.mark.parametrize("bad", ["none", "RF02 reason- shares data", "[RF02, shares data]", "[RF07]"])
 def test_rejects_free_text_labels(tmp_path, bad):
     labels = tmp_path / "labels.yaml"
     labels.write_text(f"policies:\n  - id: x\n    text_file: x.txt\n    expected_flags: {bad}\n", encoding="utf-8")

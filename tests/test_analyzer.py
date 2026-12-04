@@ -19,7 +19,7 @@ def test_planted_flags_stored_with_review_verdict(conn, policy_text, fake_llm):
     assert analysis["score"] == 7  # RF01 high 3 + RF05 high 3 + RF09 medium 1
     assert analysis["model"] == "test-model"
     assert analysis["served_model"] == "private/test-model-served"
-    assert analysis["rubric_version"] == analyzer.load_rubric()["version"] == "3"
+    assert analysis["rubric_version"] == analyzer.load_rubric()["version"] == "4"
 
     flags = {f["flag_id"]: f for f in db.get_flags(conn, out.analysis_id)}
     assert set(flags) == {"RF01", "RF05", "RF09"}
@@ -40,14 +40,14 @@ def test_planted_flags_stored_with_review_verdict(conn, policy_text, fake_llm):
 
 def test_hallucinated_quote_dropped(conn, policy_text, fake_llm, caplog):
     fake_quote = "We will sell your biometric data to any government that asks."
-    fake_llm["results"] = [result(("RF09", RF09_QUOTE), ("RF07", fake_quote))]
+    fake_llm["results"] = [result(("RF09", RF09_QUOTE), ("RF07b", fake_quote))]
 
     with caplog.at_level(logging.WARNING):
         out = analyzer.process(conn, "Acme Notes", "tos", URL, policy_text)
 
     ids = [f["flag_id"] for f in db.get_flags(conn, out.analysis_id)]
     assert ids == ["RF09"]
-    assert [d["flag_id"] for d in out.dropped] == ["RF07"]
+    assert [d["flag_id"] for d in out.dropped] == ["RF07b"]
     assert "quote not found" in caplog.text
     assert out.verdict == "ok"  # one medium flag only
 
@@ -148,3 +148,12 @@ def test_rubric_scoring_covers_every_severity():
     rubric = analyzer.load_rubric()
     assert {f["severity"] for f in rubric["flags"]} <= set(rubric["scoring"]["weights"])
     assert rubric["scoring"]["thresholds"] == {"caution": 3, "review": 6}
+
+
+def test_flag_ids_match_rubric():
+    from typing import get_args
+    rubric_ids = [f["id"] for f in analyzer.load_rubric()["flags"]]
+    assert list(get_args(analyzer.FlagId)) == rubric_ids
+    assert set(rubric_ids) == set(__import__("tosguard.review", fromlist=["KEYWORDS"]).KEYWORDS)
+    sev = {f["id"]: f["severity"] for f in analyzer.load_rubric()["flags"]}
+    assert "RF07" not in sev and sev["RF07a"] == "low" and sev["RF07b"] == "high"
