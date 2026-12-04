@@ -99,6 +99,10 @@ def test_eval_end_to_end(setup, fake_llm, log_dir):
     assert "| m1 | 2 | 0 | 1 | 2 | 1 | 1 | 67% | 67% | 0 |" in report
     assert "| m1 | RF09 | RF12 |" in report
     assert "| labeled | texts/labeled.txt |" in report
+    fp_section = report.split("## False positives with quotes")[1].split("##")[0]
+    assert "- m1 / labeled / **RF09**" in fp_section and "Your continued use" in fp_section
+    assert "- m1 / labeled / **RF12**: not raised" in report
+    assert "| labeled | RF01 RF05 RF12 | m1 | review | 7 |" in report  # score column
     assert len(fake_llm["calls"]) == 4  # 2 models x 2 policies
 
     # second run reuses cached analyses and writes a new results file

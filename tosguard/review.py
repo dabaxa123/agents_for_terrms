@@ -39,11 +39,7 @@ def short_model(model: str) -> str:
 
 
 def excerpt(quote: str) -> str:
-    # at most MAX_SENTENCES sentences, on one line
-    flat = " ".join(quote.split())
-    parts = re.split(r"(?<=[.!?])\s+", flat)
-    text = " ".join(parts[:MAX_SENTENCES])
-    return text + (" [...]" if len(parts) > MAX_SENTENCES else "")
+    return tg_eval.excerpt(quote, MAX_SENTENCES)
 
 
 def collect(conn, text: str, models: list[str]) -> tuple[dict, dict]:

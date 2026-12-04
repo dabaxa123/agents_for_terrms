@@ -47,4 +47,4 @@ policies:
     url: https://libertybank.ge/en/samartlebrivi-inpormatsia/monatsemta-datsvis-politika
     text_file: texts/liberty-bank.txt
     text_sha256: 8a4f63f8c263b9ddf020c189165504d6f6a4b51b1dd658ef506cff2df5c466a7
-    expected_flags:  # not labeled yet ("i don't know, this is a bank"); excluded from precision/recall
+    expected_flags:  [RF04]

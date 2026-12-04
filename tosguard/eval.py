@@ -33,6 +33,8 @@ class Run:
     duration_s: float | None = None
     cached: bool = False
     error: str | None = None
+    score: float | None = None
+    quotes: dict[str, list[str]] = field(default_factory=dict)  # flag_id -> stored quotes
 
     @property
     def fp(self) -> set[str]:
@@ -150,7 +152,10 @@ def run_model(conn, model: str, policies: list[dict], texts: dict[str, str], for
             continue
         run.verdict, run.cached = a["verdict"], reused
         run.dropped, run.duration_s = a["dropped_count"], a["duration_s"]
-        run.flags = {f["flag_id"] for f in db.get_flags(conn, a["id"])}
+        run.score = a["score"]
+        for f in db.get_flags(conn, a["id"]):
+            run.quotes.setdefault(f["flag_id"], []).append(f["quote"])
+        run.flags = set(run.quotes)
         runs.append(run)
         print(f"  {model} / {p['id']}: {run.verdict} {sorted(run.flags)}"
               f"{' (cached)' if run.cached else f' in {run.duration_s}s'}", file=sys.stderr)
@@ -184,19 +189,27 @@ def _counts(c: Counter) -> str:
     return ", ".join(f"{k}x{v}" if v > 1 else k for k, v in sorted(c.items())) or "-"
 
 
+def excerpt(quote: str, max_sentences: int = 2) -> str:
+    # committed reports quote at most two sentences, on one line
+    flat = " ".join(quote.split())
+    parts = re.split(r"(?<=[.!?])\s+", flat)
+    return " ".join(parts[:max_sentences]) + (" [...]" if len(parts) > max_sentences else "")
+
+
 def _flags(s: set[str] | None) -> str:
     return "not labeled" if s is None else (" ".join(sorted(s)) or "none")
 
 
 def render(models: list[str], policies: list[dict], texts: dict[str, str], runs: list[Run],
-           rubric_version: str) -> str:
+           rubric_version: str, labels_sha: str = "") -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     n_labeled = sum(p["expected"] is not None for p in policies)
     lines = [
         f"# ToS Guard eval, {now}", "",
         f"Rubric v{rubric_version}. {len(policies)} policies, {n_labeled} labeled. "
         "Precision/recall count distinct flag ids per document (labeled policies only). "
-        "Time is LLM analysis time; cached rows show the time of the original run.", "",
+        "Time is LLM analysis time; cached rows show the time of the original run."
+        + (f" labels.yaml sha256 {labels_sha[:12]}." if labels_sha else ""), "",
         "## Inputs", "", "| Policy | Text file | Chars | sha256 |", "|---|---|---|---|",
     ]
     lines += [f"| {p['id']} | {p['text_file']} | {len(texts[p['id']]):,} | {p['text_sha256'][:12]} |" for p in policies]
@@ -215,17 +228,29 @@ def render(models: list[str], policies: list[dict], texts: dict[str, str], runs:
     lines += [f"| {m} | {_counts(s['fp_by_flag'])} | {_counts(s['fn_by_flag'])} |" for m, s in summaries.items()]
 
     lines += ["", "## Per policy", "",
-              "| Policy | Expected | Model | Verdict | Flags | FP | FN | Dropped | Time (s) |",
-              "|---|---|---|---|---|---|---|---|---|"]
+              "| Policy | Expected | Model | Verdict | Score | Flags | FP | FN | Dropped | Time (s) |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in runs:
         if r.error:
-            lines.append(f"| {r.policy} | {_flags(r.expected)} | {r.model} | FAILED | - | - | - | - | - |")
+            lines.append(f"| {r.policy} | {_flags(r.expected)} | {r.model} | FAILED | - | - | - | - | - | - |")
             continue
         fp = _flags(r.fp) if r.expected is not None else "-"
         fn = _flags(r.fn) if r.expected is not None else "-"
         t = f"{r.duration_s}{' (cached)' if r.cached else ''}" if r.duration_s is not None else "?"
-        lines.append(f"| {r.policy} | {_flags(r.expected)} | {r.model} | {r.verdict} "
+        score = "-" if r.score is None else f"{r.score:g}"
+        lines.append(f"| {r.policy} | {_flags(r.expected)} | {r.model} | {r.verdict} | {score} "
                      f"| {_flags(r.flags)} | {fp} | {fn} | {r.dropped if r.dropped is not None else '?'} | {t} |")
+
+    labeled = [r for r in runs if not r.error and r.expected is not None]
+    lines += ["", "## False positives with quotes", ""]
+    fps = [(r, fid) for r in labeled for fid in sorted(r.fp)]
+    lines += ["None."] if not fps else []
+    for r, fid in fps:
+        lines.append(f"- {r.model} / {r.policy} / **{fid}**")
+        lines += [f"  > {excerpt(q)}" if q.strip() else "  > (absence flag, no quote)" for q in r.quotes[fid]]
+    lines += ["", "## False negatives", ""]
+    fns = [(r, fid) for r in labeled for fid in sorted(r.fn)]
+    lines += ["None."] if not fns else [f"- {r.model} / {r.policy} / **{fid}**: not raised" for r, fid in fns]
 
     failures = [r for r in runs if r.error]
     if failures:
@@ -290,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(runs) - len(failed)}/{len(runs)} analyses stored in {args.db}; not scored (--no-score)")
         return 1 if failed else 0
 
-    report = render(models, policies, texts, runs, str(analyzer.load_rubric()["version"]))
+    labels_sha = db.sha256(args.labels.read_text(encoding="utf-8"))
+    report = render(models, policies, texts, runs, str(analyzer.load_rubric()["version"]), labels_sha)
     print(report)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     path = results_path(args.out_dir)
