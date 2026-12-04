@@ -1,11 +1,15 @@
 import argparse
 import logging
+import sqlite3
 import sys
 import textwrap
+from pathlib import Path
 
 import openai
 
 from tosguard import analyzer, db, fetcher, llm
+
+EVAL_DB = Path(__file__).resolve().parent.parent / "eval" / "eval.db"
 
 
 def _wrap(text: str, indent: str) -> str:
@@ -80,6 +84,29 @@ def cmd_history(args, conn) -> int:
     return 0
 
 
+def cmd_import_eval(args, conn) -> int:
+    src_path = Path(args.source)
+    if not src_path.is_file():
+        print(f"no eval database at {src_path}", file=sys.stderr)
+        return 1
+    model = args.model or llm.model_name()
+    version = str(analyzer.load_rubric()["version"])
+    src = sqlite3.connect(f"file:{src_path.resolve().as_posix()}?mode=ro", uri=True)  # never modify eval.db
+    src.row_factory = sqlite3.Row
+    try:
+        results = db.import_analyses(conn, src, model, version)
+    finally:
+        src.close()
+    if not results:
+        print(f"nothing to import: no rubric v{version} analyses by {model} in {src_path}")
+        return 1
+    print(f"rubric v{version}, model {model}, from {src_path}")
+    for r in results:
+        status = "imported" if r["imported"] else "already present"
+        print(f"  {r['platform']:<14} {r['doc_type']:<7} {r['verdict'].upper():<7} analysis #{r['analysis_id']} ({status})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -102,6 +129,10 @@ def main(argv: list[str] | None = None) -> int:
         s = sub.add_parser(name, help=help_)
         s.add_argument("platform", help="platform name or domain")
 
+    i = sub.add_parser("import-eval", help="copy cached analyses for the current rubric and model from eval/eval.db")
+    i.add_argument("--from", dest="source", default=str(EVAL_DB), help="source database (default: eval/eval.db)")
+    i.add_argument("--model", help="model id to import (default: $LLM_MODEL or the default model)")
+
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
@@ -109,7 +140,8 @@ def main(argv: list[str] | None = None) -> int:
 
     conn = db.connect(args.db)
     try:
-        return {"analyze": cmd_analyze, "show": cmd_show, "history": cmd_history}[args.cmd](args, conn)
+        return {"analyze": cmd_analyze, "show": cmd_show, "history": cmd_history,
+                "import-eval": cmd_import_eval}[args.cmd](args, conn)
     finally:
         conn.close()
 

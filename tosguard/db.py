@@ -131,6 +131,54 @@ def save_analysis(conn: sqlite3.Connection, document_id: int, rubric_version: st
     return analysis_id
 
 
+def import_analyses(dst: sqlite3.Connection, src: sqlite3.Connection, model: str,
+                    rubric_version: str) -> list[dict]:
+    """Copy src's newest analysis per document for (model, rubric_version), with its platform, document and
+    flags, into dst. Stability runs are skipped. Idempotent: documents match by sha256, analyses by
+    (document, rubric, model). Original timestamps are kept."""
+    rows = src.execute(
+        """
+        SELECT a.*, d.doc_type, d.url, d.text, d.sha256, d.fetched_at, p.name AS platform, p.domain
+        FROM analyses a JOIN documents d ON d.id = a.document_id JOIN platforms p ON p.id = d.platform_id
+        WHERE a.id IN (SELECT max(id) FROM analyses WHERE model = ? AND rubric_version = ? AND run_index IS NULL
+                       GROUP BY document_id)
+        ORDER BY a.id
+        """,
+        (model, rubric_version),
+    ).fetchall()
+    results = []
+    with dst:  # one transaction: all or nothing
+        for r in rows:
+            p = (dst.execute("SELECT id FROM platforms WHERE lower(name) = lower(?)", (r["platform"],)).fetchone()
+                 or dst.execute("SELECT id FROM platforms WHERE domain = ?", (r["domain"].lower(),)).fetchone())
+            platform_id = p["id"] if p else dst.execute(
+                "INSERT INTO platforms (name, domain, created_at) VALUES (?, ?, ?)",
+                (r["platform"], r["domain"].lower(), now())).lastrowid
+            d = dst.execute("SELECT id FROM documents WHERE sha256 = ?", (r["sha256"],)).fetchone()
+            document_id = d["id"] if d else dst.execute(
+                "INSERT INTO documents (platform_id, doc_type, url, text, sha256, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (platform_id, r["doc_type"], r["url"], r["text"], r["sha256"], r["fetched_at"])).lastrowid
+            existing = find_analysis(dst, document_id, rubric_version, model)
+            if existing:
+                results.append({"platform": r["platform"], "doc_type": r["doc_type"], "analysis_id": existing["id"],
+                                 "verdict": existing["verdict"], "imported": False})
+                continue
+            analysis_id = dst.execute(
+                "INSERT INTO analyses (document_id, rubric_version, model, served_model, verdict, summary, created_at,"
+                " dropped_count, duration_s, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (document_id, rubric_version, model, r["served_model"], r["verdict"], r["summary"], r["created_at"],
+                 r["dropped_count"], r["duration_s"], r["score"])).lastrowid
+            dst.executemany(
+                "INSERT INTO flags (analysis_id, flag_id, severity, quote, explanation, start_offset, end_offset)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(analysis_id, f["flag_id"], f["severity"], f["quote"], f["explanation"], f["start_offset"],
+                  f["end_offset"]) for f in get_flags(src, r["id"])],
+            )
+            results.append({"platform": r["platform"], "doc_type": r["doc_type"], "analysis_id": analysis_id,
+                            "verdict": r["verdict"], "imported": True})
+    return results
+
+
 def get_flags(conn: sqlite3.Connection, analysis_id: int) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT * FROM flags WHERE analysis_id = ? ORDER BY flag_id, start_offset", (analysis_id,)
